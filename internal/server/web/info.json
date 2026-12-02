@@ -1,0 +1,96 @@
+{
+    "repo_url": "https://github.com/lemonevo/CastDeck/tree/main/plugins",
+    "plugin_v1": [
+        {
+            "author": "lemonevo",
+            "desc": "用 IINA 播放。IINA 基于 mpv，体验与内置 MPV 渲染器相近。",
+            "desc_en": "Play with IINA. IINA is built on mpv, so its experience is similar to the built-in MPV renderer.",
+            "host_version": "0.7",
+            "platform": "darwin",
+            "renderer": "IINARenderer",
+            "title": "IINA 播放器（IINA Renderer）",
+            "title_en": "IINA Renderer",
+            "type": "renderer",
+            "url": "https://raw.githubusercontent.com/lemonevo/CastDeck/main/plugins/iina.py",
+            "version": "0.32"
+        },
+        {
+            "author": "lemonevo",
+            "desc": "树莓派 FM（PIFMRDS）发射支持，仅适用于树莓派，详情见插件仓库。",
+            "desc_en": "Raspberry Pi FM (PIFMRDS) transmission; Raspberry Pi only. See the plugin repository for details.",
+            "host_version": "0.7",
+            "platform": "linux",
+            "renderer": "PIFMRenderer",
+            "title": "树莓派 FM 发射（PIFMRDS Renderer）",
+            "title_en": "PIFMRDS Renderer",
+            "type": "renderer",
+            "url": "https://raw.githubusercontent.com/lemonevo/CastDeck/main/plugins/pi_fm.py",
+            "version": "0.2"
+        },
+        {
+            "author": "lemonevo",
+            "desc": "用网页浏览器作为 DLNA 播放端，可下载媒体文件或播放 m3u8 链接。",
+            "desc_en": "Use a web browser as a DLNA renderer to download media files or play m3u8 links.",
+            "host_version": "0.7",
+            "platform": "darwin,linux,win32",
+            "renderer": "WebRenderer",
+            "title": "网页播放器（Web Renderer）",
+            "title_en": "Web Renderer",
+            "type": "renderer",
+            "url": "https://raw.githubusercontent.com/lemonevo/CastDeck/main/plugins/web.py",
+            "version": "0.2"
+        },
+        {
+            "author": "lemonevo",
+            "desc": "用 PotPlayer 播放，只支持播放和停止。",
+            "desc_en": "Play with PotPlayer; supports only play and stop.",
+            "host_version": "0.7",
+            "platform": "win32",
+            "renderer": "PotplayerRenderer",
+            "title": "PotPlayer 播放器（PotPlayer Renderer）",
+            "title_en": "PotPlayer Renderer",
+            "type": "renderer",
+            "url": "https://raw.githubusercontent.com/lemonevo/CastDeck/main/plugins/potplayer.py",
+            "version": "0.4"
+        },
+        {
+            "author": "lemonevo",
+            "desc": "哔哩哔哩投屏（Bilibili 投屏）：B 站客户端里显示为「我的小电视(有弹幕)」，支持弹幕、倍速、自动下集与 1080P 画质。本仓库维护版本，修复了弹幕开关状态不同步、弹幕文件互相覆盖、切换分辨率后弹幕消失、高画质无声等问题。",
+            "desc_en": "Cast Bilibili video to this computer; shown as \"My Little TV (with danmaku)\" in the Bilibili app. Supports danmaku, speed control, auto-next and 1080P. This maintained copy fixes danmaku state desync, per-video danmaku files, danmaku loss after switching resolution, and no audio at high quality.",
+            "host_version": "0.7",
+            "platform": "darwin,win32,linux",
+            "protocol": "NVAProtocol",
+            "title": "哔哩哔哩投屏（Bilibili 投屏）",
+            "title_en": "Bilibili Cast (with Danmaku)",
+            "type": "protocol",
+            "url": "https://raw.githubusercontent.com/lemonevo/CastDeck/main/plugins/nirvana.py",
+            "version": "0.34"
+        },
+        {
+            "author": "lemonevo",
+            "desc": "基于 MPVRenderer 的直播支持，可用来观看电视直播。",
+            "desc_en": "Live support built on MPVRenderer for watching live TV.",
+            "host_version": "0.7",
+            "platform": "win32,darwin,linux",
+            "renderer": "LiveRenderer",
+            "title": "直播播放器（Live Renderer）",
+            "title_en": "Live Renderer",
+            "type": "renderer",
+            "url": "https://raw.githubusercontent.com/lemonevo/CastDeck/main/plugins/live.py",
+            "version": "0.3"
+        },
+        {
+            "author": "lemonevo",
+            "desc": "AirPlay 隔空播放接收插件（基于 UxPlay）：支持 iPhone/iPad/Mac 屏幕镜像、AirPlay 音频与 HLS 视频投屏，支持与 DLNA / B 站投屏并行运行，带独立设备 MAC、自动避让端口冲突、macOS 关窗与网络切换自动重置。需本机安装 uxplay。",
+            "desc_en": "AirPlay receiver plugin backed by UxPlay: supports iPhone/iPad/Mac screen mirroring, AirPlay audio and HLS video while keeping DLNA. Requires uxplay installed on this machine.",
+            "host_version": "0.7",
+            "platform": "darwin,win32,linux",
+            "protocol": "AirPlayProtocol",
+            "title": "AirPlay 投屏（镜像与视频）",
+            "title_en": "AirPlay Cast (Mirror & Video)",
+            "type": "protocol",
+            "url": "https://raw.githubusercontent.com/lemonevo/CastDeck/main/plugins/airplay.py",
+            "version": "0.32"
+        }
+    ]
+}

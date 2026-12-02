@@ -1,0 +1,304 @@
+package config
+
+import (
+	"bytes"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math/big"
+	"net"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"sort"
+	"strings"
+)
+
+const (
+	AppDirName      = "CastDeck"
+	SettingsFile    = "castdeck_setting.json"
+	DefaultLanguage = "auto"
+)
+
+// Settings mirrors CastDeck's castdeck_setting.json schema while preserving
+// unknown plugin keys in Extra so Python/Go configs stay 100% compatible.
+type Settings struct {
+	USN                  string   `json:"USN,omitempty"`
+	CheckUpdate          int      `json:"CheckUpdate"`
+	StartAtLogin         int      `json:"StartAtLogin"`
+	MenubarIcon          int      `json:"MenubarIcon"`
+	ApplicationPort      int      `json:"ApplicationPort"`
+	DLNAFriendlyName     string   `json:"DLNA_FriendlyName,omitempty"`
+	MacastRenderer       string   `json:"Macast_Renderer,omitempty"`
+	MacastProtocol       string   `json:"Macast_Protocol,omitempty"`
+	BlockedInterfaces    []string `json:"Blocked_Interfaces,omitempty"`
+	AdditionalInterfaces []string `json:"Additional_Interfaces,omitempty"`
+	Language             string   `json:"Language,omitempty"`
+	ExtraProtocols       []string `json:"Extra_Protocols,omitempty"`
+	RemoteControl        int      `json:"RemoteControl"`
+	RemoteControlPin     string   `json:"RemoteControlPin,omitempty"`
+	PlayerSize           int      `json:"PlayerSize"`
+	PlayerPosition       int      `json:"PlayerPosition"`
+	PlayerHW             int      `json:"PlayerHW"`
+	PlayerOntop          int      `json:"PlayerOntop"`
+	PlayerDefaultVolume  int      `json:"PlayerDefaultVolume"`
+	RTXVideoVSR          int      `json:"RTXVideoVSR"`
+	RTXVideoHDR          int      `json:"RTXVideoHDR"`
+
+	Extra map[string]any `json:"-"`
+}
+
+// NetworkInterface describes a local non-loopback IPv4 interface.
+type NetworkInterface struct {
+	Name      string   `json:"name"`
+	Addresses []string `json:"addresses"`
+	Blocked   bool     `json:"blocked"`
+}
+
+// DefaultSettings returns a fresh Settings struct with safe defaults.
+func DefaultSettings() *Settings {
+	host, _ := os.Hostname()
+	if host == "" {
+		host = "Host"
+	}
+	return &Settings{
+		USN:                 generateUUIDv4(),
+		CheckUpdate:         1,
+		ApplicationPort:     0,
+		DLNAFriendlyName:    fmt.Sprintf("CastDeck (%s)", host),
+		MacastRenderer:      "MPV",
+		MacastProtocol:      "DLNA",
+		Language:            DefaultLanguage,
+		PlayerHW:            1,
+		PlayerOntop:         1,
+		PlayerDefaultVolume: 80,
+		Extra:               map[string]any{},
+	}
+}
+
+// DefaultConfigDir returns the OS-specific CastDeck configuration directory.
+func DefaultConfigDir() (string, error) {
+	base, err := os.UserConfigDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(base, AppDirName), nil
+}
+
+// Load reads settings from path, falling back to defaults when missing.
+func Load(path string) (*Settings, error) {
+	cfg := DefaultSettings()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return cfg, nil
+		}
+		return nil, err
+	}
+	if err := json.Unmarshal(raw, cfg); err != nil {
+		return nil, fmt.Errorf("parse settings %s: %w", path, err)
+	}
+	var all map[string]any
+	if err := json.Unmarshal(raw, &all); err == nil {
+		cfg.Extra = extractUnknownKeys(all)
+	}
+	cfg.normalize()
+	if err := cfg.Validate(); err != nil {
+		return nil, err
+	}
+	return cfg, nil
+}
+
+// ToMap merges known Settings fields with unknown plugin keys in Extra.
+func (s *Settings) ToMap() (map[string]any, error) {
+	merged := map[string]any{}
+	for k, v := range s.Extra {
+		merged[k] = v
+	}
+	knownBytes, err := json.Marshal(s)
+	if err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(knownBytes, &merged); err != nil {
+		return nil, err
+	}
+	return merged, nil
+}
+
+// Save writes settings atomically to path while retaining unknown plugin keys.
+func Save(path string, cfg *Settings) error {
+	if err := cfg.Validate(); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	merged, err := cfg.ToMap()
+	if err != nil {
+		return err
+	}
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "    ")
+	if err := enc.Encode(merged); err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, buf.Bytes(), 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+func (s *Settings) normalize() {
+	if strings.TrimSpace(s.USN) == "" {
+		s.USN = generateUUIDv4()
+	}
+	if strings.TrimSpace(s.Language) == "" {
+		s.Language = DefaultLanguage
+	}
+	if strings.TrimSpace(s.MacastRenderer) == "" {
+		s.MacastRenderer = "MPV"
+	}
+	if strings.TrimSpace(s.MacastProtocol) == "" {
+		s.MacastProtocol = "DLNA"
+	}
+	if s.RemoteControl == 1 && strings.TrimSpace(s.RemoteControlPin) == "" {
+		s.RemoteControlPin = generateSixDigitPIN()
+	}
+	if s.Extra == nil {
+		s.Extra = map[string]any{}
+	}
+}
+
+// Validate enforces value bounds matching Python's validate_settings().
+func (s *Settings) Validate() error {
+	if s.ApplicationPort < 0 || s.ApplicationPort > 65535 {
+		return errors.New("invalid ApplicationPort")
+	}
+	if s.PlayerDefaultVolume < 0 || s.PlayerDefaultVolume > 100 {
+		return errors.New("invalid PlayerDefaultVolume")
+	}
+	if s.RemoteControl != 0 && s.RemoteControl != 1 {
+		return errors.New("invalid RemoteControl")
+	}
+	switch s.Language {
+	case "", "auto", "zh_CN", "en_US":
+	default:
+		return errors.New("invalid Language")
+	}
+	return nil
+}
+
+// EnsureRemotePin returns the active 6-digit PIN, generating one if needed.
+func (s *Settings) EnsureRemotePin() string {
+	if strings.TrimSpace(s.RemoteControlPin) == "" {
+		s.RemoteControlPin = generateSixDigitPIN()
+	}
+	return s.RemoteControlPin
+}
+
+// ListNetworkInterfaces enumerates active non-loopback IPv4 interfaces.
+func ListNetworkInterfaces(blocked []string) ([]NetworkInterface, error) {
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return nil, err
+	}
+	results := make([]NetworkInterface, 0, len(ifaces))
+	for _, iface := range ifaces {
+		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		addrs, err := iface.Addrs()
+		if err != nil {
+			continue
+		}
+		var ipv4s []string
+		for _, addr := range addrs {
+			ipNet, ok := addr.(*net.IPNet)
+			if !ok || ipNet.IP == nil {
+				continue
+			}
+			v4 := ipNet.IP.To4()
+			if v4 == nil || v4.IsLoopback() {
+				continue
+			}
+			ipv4s = append(ipv4s, v4.String())
+		}
+		if len(ipv4s) > 0 {
+			sort.Strings(ipv4s)
+			results = append(results, NetworkInterface{
+				Name:      iface.Name,
+				Addresses: ipv4s,
+				Blocked:   slices.Contains(blocked, iface.Name),
+			})
+		}
+	}
+	sort.Slice(results, func(i, j int) bool { return results[i].Name < results[j].Name })
+	return results, nil
+}
+
+// ActiveIPv4Addresses returns all non-blocked local IPv4 addresses.
+func ActiveIPv4Addresses(blocked []string) []string {
+	ifaces, err := ListNetworkInterfaces(blocked)
+	if err != nil {
+		return nil
+	}
+	var ips []string
+	for _, iface := range ifaces {
+		if iface.Blocked {
+			continue
+		}
+		ips = append(ips, iface.Addresses...)
+	}
+	sort.Strings(ips)
+	return ips
+}
+
+// PlatformName returns the Python-compatible platform string for UI parity.
+func PlatformName() string {
+	switch runtime.GOOS {
+	case "windows":
+		return "win32"
+	default:
+		return runtime.GOOS
+	}
+}
+
+func extractUnknownKeys(all map[string]any) map[string]any {
+	known := map[string]struct{}{
+		"USN": {}, "CheckUpdate": {}, "StartAtLogin": {}, "MenubarIcon": {},
+		"ApplicationPort": {}, "DLNA_FriendlyName": {}, "Macast_Renderer": {},
+		"Macast_Protocol": {}, "Blocked_Interfaces": {}, "Additional_Interfaces": {},
+		"Language": {}, "Extra_Protocols": {}, "RemoteControl": {},
+		"RemoteControlPin": {}, "PlayerSize": {}, "PlayerPosition": {},
+		"PlayerHW": {}, "PlayerOntop": {}, "PlayerDefaultVolume": {},
+		"RTXVideoVSR": {}, "RTXVideoHDR": {},
+	}
+	extra := map[string]any{}
+	for k, v := range all {
+		if _, ok := known[k]; !ok {
+			extra[k] = v
+		}
+	}
+	return extra
+}
+
+func generateUUIDv4() string {
+	var b [16]byte
+	_, _ = rand.Read(b[:])
+	b[6] = (b[6] & 0x0f) | 0x40
+	b[8] = (b[8] & 0x3f) | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
+}
+
+func generateSixDigitPIN() string {
+	n, err := rand.Int(rand.Reader, big.NewInt(1000000))
+	if err != nil {
+		return "000000"
+	}
+	return fmt.Sprintf("%06d", n.Int64())
+}

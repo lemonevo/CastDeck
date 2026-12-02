@@ -1,0 +1,87 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version label for the DMG (e.g. 0.8.0-go-alpha)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  build-macos-dmg:
+    runs-on: macos-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Resolve version and release tag
+        id: ver
+        env:
+          INPUT_VERSION: ${{ github.event.inputs.version }}
+          REF_NAME: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+        run: |
+          if [ -n "${INPUT_VERSION:-}" ]; then
+            VERSION="${INPUT_VERSION}"
+          elif [[ "${REF_NAME}" == v* ]]; then
+            VERSION="${REF_NAME#v}"
+          else
+            VERSION="0.8.0-go-alpha"
+          fi
+          if [ "${REF_TYPE}" = "tag" ]; then
+            TAG="${REF_NAME}"
+          else
+            TAG="v${VERSION}"
+          fi
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "Resolved version=${VERSION} tag=${TAG}"
+
+      - name: Build and install UxPlay
+        run: bash scripts/ci_build_uxplay.sh /opt/homebrew
+
+      - name: Build app and DMG
+        env:
+          MACAST_GO_VERSION: ${{ steps.ver.outputs.version }}
+        run: bash scripts/build_go.sh dist/go
+
+      - name: Collect DMG
+        id: dmg
+        run: |
+          set -e
+          DMG="$(ls dist/go/*.dmg | head -1)"
+          echo "dmg=${DMG}" >> "$GITHUB_OUTPUT"
+          echo "Found: ${DMG}"
+          shasum -a 256 "${DMG}" > dist/go/SHA256SUMS.txt || true
+
+      - name: Upload DMG to Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.ver.outputs.tag }}
+          name: CastDeck ${{ steps.ver.outputs.version }}
+          files: |
+            ${{ steps.dmg.outputs.dmg }}
+            dist/go/SHA256SUMS.txt
+          fail_on_unmatched_files: true
+          draft: false
+          prerelease: true
+
+      - name: Upload DMG as workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: macast-rtx-go-dmg
+          path: |
+            ${{ steps.dmg.outputs.dmg }}
+            dist/go/SHA256SUMS.txt

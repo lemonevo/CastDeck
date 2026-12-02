@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="color-scheme" content="light dark">
+    <title>CastDeck Remote</title>
+    <link rel="icon" href="/assets/icon.png">
+    <link rel="stylesheet" href="/assets/remote.css">
+    <script defer src="/assets/remote.js"></script>
+</head>
+<body>
+<div class="remote-shell">
+    <header class="remote-head">
+        <div class="remote-brand">
+            <img src="/assets/icon.png" alt="" width="34" height="34">
+            <div>
+                <h1 id="device-name">CastDeck Remote</h1>
+                <p id="conn-state" data-i18n="needPin">请输入配对码连接</p>
+            </div>
+        </div>
+        <button type="button" class="ghost" id="btn-logout" hidden data-i18n="changePin">切换配对码</button>
+    </header>
+
+    <section class="card" id="pin-card">
+        <h2 data-i18n="pinTitle">配对验证</h2>
+        <p class="hint" data-i18n="pinHint">在电脑端 CastDeck 高级设置页查看 6 位配对码。</p>
+        <div class="pin-row">
+            <input type="text" id="pin-input" inputmode="numeric" maxlength="12" autocomplete="one-time-code" placeholder="000000">
+            <button type="button" id="btn-connect" data-i18n="connect">连接</button>
+        </div>
+        <p class="msg" id="pin-msg" role="status"></p>
+    </section>
+
+    <main id="remote-main" hidden>
+        <section class="card">
+            <h2 data-i18n="castTitle">推送链接播放</h2>
+            <div class="field">
+                <input type="url" id="cast-url" placeholder="https://example.com/video.mp4 / .m3u8">
+            </div>
+            <div class="cast-row">
+                <input type="text" id="cast-title" data-i18n-placeholder="optionalTitle" placeholder="标题（可选）">
+                <button type="button" id="btn-cast" data-i18n="castBtn">推送播放</button>
+            </div>
+            <p class="msg" id="cast-msg" role="status"></p>
+        </section>
+
+        <section class="card">
+            <div class="now-head">
+                <div>
+                    <small data-i18n="nowPlaying">正在播放</small>
+                    <strong id="now-title">-</strong>
+                </div>
+                <span class="state-badge" id="now-state">STOPPED</span>
+            </div>
+
+            <div class="time-row">
+                <span id="time-pos">00:00:00</span>
+                <input type="range" id="seek-slider" min="0" max="100" value="0">
+                <span id="time-dur">00:00:00</span>
+            </div>
+
+            <div class="controls">
+                <button type="button" class="secondary" id="btn-back">-15s</button>
+                <button type="button" id="btn-play" data-i18n="play">播放</button>
+                <button type="button" class="secondary" id="btn-pause" data-i18n="pause">暂停</button>
+                <button type="button" class="secondary" id="btn-fwd">+15s</button>
+                <button type="button" class="secondary danger" id="btn-stop" data-i18n="stop">停止</button>
+            </div>
+
+            <div class="vol-row">
+                <span data-i18n="volume">音量</span>
+                <input type="range" id="vol-slider" min="0" max="100" value="80">
+                <strong id="vol-val">80%</strong>
+            </div>
+        </section>
+    </main>
+</div>
+</body>
+</html>
