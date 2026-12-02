@@ -4,7 +4,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 GO_DIR="${ROOT_DIR}"
 OUT_DIR="${1:-${ROOT_DIR}/dist/go}"
-VERSION="${MACAST_GO_VERSION:-0.8.0-go-alpha}"
+VERSION="${MACAST_GO_VERSION:-0.0.1}"
 LDFLAGS="-s -w"
 
 mkdir -p "${OUT_DIR}"

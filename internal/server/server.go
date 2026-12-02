@@ -29,7 +29,7 @@ import (
 )
 
 const (
-	Version             = "0.8.0-go-alpha"
+	Version             = "0.0.1"
 	maxJSONPayloadBytes = 64 * 1024
 	maxLogReadBytes     = 256 * 1024
 	remoteHeaderPin     = "X-Macast-Remote-Pin"
