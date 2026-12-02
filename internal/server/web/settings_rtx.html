@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light dark">
+    <title>CastDeck</title>
+    <link rel="icon" href="/assets/icon.png">
+    <link rel="stylesheet" href="/assets/settings.css">
+    <script defer src="/assets/settings.js"></script>
+</head>
+<body>
+<div class="shell">
+    <header class="topbar">
+        <div class="brand">
+            <img class="brand-icon" src="/assets/icon.png" alt="" width="40" height="40">
+            <div class="brand-text">
+                <h1>Macast <span>RTX Edition</span></h1>
+                <p class="subtitle" data-i18n="subtitle">跨平台原生 Go 投屏接收端 · DLNA / AirPlay / B 站弹幕</p>
+            </div>
+        </div>
+        <div class="topbar-right">
+            <div class="lang-switch" role="group" aria-label="Language">
+                <button type="button" data-lang="auto" data-i18n="langAuto">自动</button>
+                <button type="button" data-lang="zh_CN">中文</button>
+                <button type="button" data-lang="en_US">EN</button>
+            </div>
+            <div class="status-pill" id="status-pill">
+                <span class="status-dot" aria-hidden="true"></span>
+                <span class="status-label" data-i18n="localService">本地服务</span>
+                <strong id="version" data-i18n="connecting">正在连接</strong>
+            </div>
+        </div>
+    </header>
+
+    <nav class="tabs" role="tablist" aria-label="Navigation">
+        <button type="button" role="tab" data-page="1" data-i18n="tabOverview">概览与组件</button>
+        <button type="button" role="tab" data-page="2" data-i18n="tabSettings">设置</button>
+        <button type="button" role="tab" data-page="3" data-i18n="tabLogs">运行日志</button>
+        <button type="button" role="tab" data-page="4" data-i18n="tabHelp">使用说明</button>
+    </nav>
+
+    <main>
+        <!-- 1. 概览与组件 -->
+        <section class="panel" data-panel="1">
+            <div class="feature-grid">
+                <article class="feature-card">
+                    <div class="feature-tag" data-i18n="f1Tag">原生多协议</div>
+                    <h2 data-i18n="f1Title">DLNA · AirPlay · B 站</h2>
+                    <p data-i18n="f1Desc">全部协议与播放器已内置于单一原生二进制中，可直接切换主协议或开启并行接收。</p>
+                </article>
+                <article class="feature-card">
+                    <div class="feature-tag" data-i18n="f2Tag">播放增强</div>
+                    <h2 data-i18n="f2Title">MPV / IINA &amp; RTX</h2>
+                    <p data-i18n="f2Desc">macOS 支持 MPV 与 IINA；Windows 支持 RTX Video 超分/HDR 与 PotPlayer。</p>
+                </article>
+                <article class="feature-card">
+                    <div class="feature-tag" data-i18n="f3Tag">本地安全</div>
+                    <h2 data-i18n="f3Title">回环管理 · 局域网遥控</h2>
+                    <p data-i18n="f3Desc">控制台仅限本机访问并校验会话令牌；手机可通过 6 位 PIN 码安全使用 /remote。</p>
+                </article>
+            </div>
+
+            <div class="section-heading">
+                <div>
+                    <h2 data-i18n="componentsTitle">内置组件管理</h2>
+                    <p class="section-desc" data-i18n="componentsDesc">按当前系统过滤显示可用播放器（Renderer）与投屏协议（Protocol）</p>
+                </div>
+                <button type="button" class="secondary" id="refresh-components" data-i18n="refresh">刷新</button>
+            </div>
+            <div id="components" class="component-list" aria-live="polite"></div>
+        </section>
+
+        <!-- 2. 设置（合并精简） -->
+        <section class="panel" data-panel="2" hidden>
+            <div class="section-heading">
+                <div>
+                    <h2 data-i18n="settingsTitle">系统与投屏设置</h2>
+                    <p class="section-desc" data-i18n="settingsDesc">修改后点击「保存并生效」，支持热重载的参数会立即应用。</p>
+                </div>
+                <span class="local-badge" data-i18n="localOnly">仅限本机</span>
+            </div>
+
+            <div class="form-sections">
+                <!-- 基础与播放器 -->
+                <div class="form-card">
+                    <h3 data-i18n="basicSettingsTitle">基础与播放器</h3>
+                    <div class="form-grid">
+                        <div class="field">
+                            <label for="cfg-friendly-name" data-i18n="fieldFriendlyName">设备显示名称</label>
+                            <input type="text" id="cfg-friendly-name" autocomplete="off">
+                        </div>
+                        <div class="field">
+                            <label for="cfg-port" data-i18n="fieldPort">服务端口（0 为自动，修改需重启）</label>
+                            <input type="number" id="cfg-port" min="0" max="65535" step="1">
+                        </div>
+                        <div class="field">
+                            <label for="cfg-volume" data-i18n="fieldVolume">默认音量（0–100）</label>
+                            <input type="number" id="cfg-volume" min="0" max="100" step="1">
+                        </div>
+                    </div>
+                    <div class="toggle-grid">
+                        <label class="toggle-card">
+                            <input type="checkbox" id="cfg-player-hw">
+                            <span data-i18n="fieldPlayerHW">硬件解码</span>
+                        </label>
+                        <label class="toggle-card">
+                            <input type="checkbox" id="cfg-player-ontop">
+                            <span data-i18n="fieldPlayerOntop">播放器窗口置顶</span>
+                        </label>
+                        <label class="toggle-card">
+                            <input type="checkbox" id="cfg-autostart">
+                            <span data-i18n="fieldStartAtLogin">开机自启</span>
+                        </label>
+                    </div>
+                </div>
+
+                <!-- 局域网遥控与网卡过滤 -->
+                <div class="form-card">
+                    <h3 data-i18n="networkRemoteTitle">局域网遥控（/remote）与网卡过滤</h3>
+                    <div class="remote-bar">
+                        <label class="toggle-card toggle-inline">
+                            <input type="checkbox" id="cfg-remote-enabled">
+                            <span data-i18n="fieldRemoteEnabled">启用局域网网页遥控</span>
+                        </label>
+                        <div class="field pin-field">
+                            <label for="cfg-remote-pin" data-i18n="fieldRemotePin">6 位配对码（留空自动生成）</label>
+                            <input type="text" id="cfg-remote-pin" maxlength="12" autocomplete="off">
+                        </div>
+                    </div>
+                    <div class="remote-urls-box">
+                        <span class="field-label" data-i18n="fieldRemoteUrls">手机访问地址</span>
+                        <div id="remote-url-list" class="remote-urls"></div>
+                    </div>
+
+                    <div class="sub-divider"></div>
+
+                    <div class="form-card-head">
+                        <div>
+                            <h4 data-i18n="interfacesTitle">屏蔽虚拟网卡 / VPN 接口</h4>
+                            <p class="field-hint" data-i18n="interfacesHint">勾选需要屏蔽的接口（如 utun / docker），避免手机搜不到设备。</p>
+                        </div>
+                        <button type="button" class="ghost" id="refresh-interfaces" data-i18n="refresh">刷新</button>
+                    </div>
+                    <div id="interface-list" class="interface-list" aria-live="polite"></div>
+                </div>
+
+                <!-- AirPlay 可选参数（默认折叠） -->
+                <details class="expert-box">
+                    <summary data-i18n="airplaySettingsTitle">AirPlay 进阶参数（可选，仅在使用 UxPlay 时需要）</summary>
+                    <div class="form-grid">
+                        <div class="field">
+                            <label for="cfg-airplay-name" data-i18n="fieldAirplayName">AirPlay 名称（留空则复用设备名）</label>
+                            <input type="text" id="cfg-airplay-name" autocomplete="off">
+                        </div>
+                        <div class="field">
+                            <label for="cfg-airplay-fps" data-i18n="fieldAirplayFps">镜像帧率上限（默认 60）</label>
+                            <input type="number" id="cfg-airplay-fps" min="0" max="255" step="1">
+                        </div>
+                        <div class="field">
+                            <label for="cfg-airplay-res" data-i18n="fieldAirplayRes">自定义分辨率（如 1920x1080@60）</label>
+                            <input type="text" id="cfg-airplay-res" autocomplete="off">
+                        </div>
+                        <div class="field">
+                            <label for="cfg-airplay-sink" data-i18n="fieldAirplaySink">视频渲染输出（如 osxvideosink）</label>
+                            <input type="text" id="cfg-airplay-sink" autocomplete="off">
+                        </div>
+                        <div class="field field-wide">
+                            <label for="cfg-airplay-path" data-i18n="fieldAirplayPath">自定义 uxplay 路径（留空自动查找）</label>
+                            <input type="text" id="cfg-airplay-path" autocomplete="off">
+                        </div>
+                    </div>
+                </details>
+
+                <!-- 专家模式（默认折叠） -->
+                <details class="expert-box">
+                    <summary data-i18n="expertJson">专家模式：直接编辑 castdeck_setting.json</summary>
+                    <div class="editor-frame">
+                        <div class="editor-bar">
+                            <label for="settings-json">castdeck_setting.json</label>
+                            <div class="editor-tools">
+                                <button type="button" class="ghost" id="format-settings" data-i18n="formatJson">格式化</button>
+                                <button type="button" class="ghost" id="reload-settings" data-i18n="reloadSettings">重新读取</button>
+                            </div>
+                        </div>
+                        <textarea id="settings-json" spellcheck="false" aria-describedby="settings-message"></textarea>
+                    </div>
+                </details>
+            </div>
+
+            <div class="actions">
+                <button type="button" id="save-settings" data-i18n="saveReload">保存并生效</button>
+                <span id="settings-message" class="message" role="status"></span>
+            </div>
+        </section>
+
+        <!-- 3. 运行日志 -->
+        <section class="panel" data-panel="3" hidden>
+            <div class="section-heading">
+                <div>
+                    <h2 data-i18n="logsTitle">运行日志</h2>
+                    <p class="section-desc" data-i18n="logsDesc">实时查看 CastDeck 引擎运行状态与错误排查信息</p>
+                </div>
+                <div class="toolbar">
+                    <button type="button" class="secondary" id="copy-log" data-i18n="copy">复制</button>
+                    <button type="button" class="secondary" id="refresh-log" data-i18n="refresh">刷新</button>
+                </div>
+            </div>
+            <pre id="log-output" tabindex="0" data-i18n="loadingLogs">正在读取日志……</pre>
+        </section>
+
+        <!-- 4. 使用说明 -->
+        <section class="panel help" data-panel="4" hidden>
+            <div class="section-heading">
+                <div>
+                    <h2 data-i18n="helpTitle">使用说明</h2>
+                    <p class="section-desc" data-i18n="helpDesc">快速上手局域网投屏与扩展功能</p>
+                </div>
+            </div>
+            <ol class="steps">
+                <li data-i18n="step1">保持手机、平板与电脑处于同一局域网，并允许 CastDeck 通过系统防火墙（UDP 1900）。</li>
+                <li data-i18n="step2">启动后在系统托盘或顶部菜单栏找到 CastDeck。</li>
+                <li><span data-i18n="step3Prefix">在支持 DLNA 的视频 App 中点击投屏，选择名称包含 </span><code>CastDeck</code><span data-i18n="step3Suffix"> 的设备。</span></li>
+                <li data-i18n="step4">如需 B 站弹幕投屏或 Apple AirPlay 镜像，可在「概览与组件」或顶部菜单栏直接开启并行/切换。</li>
+                <li data-i18n="step5">在受支持的 Windows RTX 显卡上，程序会自动配置 VSR 与 HDR，也可在托盘菜单分别开关。</li>
+            </ol>
+            <div class="notice">
+                <strong data-i18n="hdrTitle">Windows RTX Video HDR 前置条件</strong>
+                <p data-i18n="hdrDesc">需要受支持的 NVIDIA RTX 显卡、支持 HDR 的显示器、较新的 NVIDIA 驱动，并在 Windows「设置 → 系统 → 显示 → HDR」中开启 HDR。</p>
+            </div>
+            <p class="help-footer">源码、构建指南与许可证说明见
+                <a id="repo-footer-link" href="#repo" target="_blank" rel="noreferrer">GitHub 仓库</a>。
+            </p>
+        </section>
+    </main>
+
+    <footer>
+        <span>CastDeck</span>
+        <span>GPL-3.0-or-later · Based on xfangfang/Macast</span>
+    </footer>
+</div>
+</body>
+</html>

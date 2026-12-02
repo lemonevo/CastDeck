@@ -1,0 +1,564 @@
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"log/slog"
+	"net/url"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+
+	"castdeck/internal/airplay"
+	"castdeck/internal/autostart"
+	"castdeck/internal/config"
+	"castdeck/internal/nva"
+	"castdeck/internal/protocol"
+	"castdeck/internal/renderer"
+	"castdeck/internal/server"
+	"castdeck/internal/ssdp"
+	"castdeck/internal/state"
+	"castdeck/internal/updater"
+)
+
+type trayMenuState struct {
+	HeaderTitle       string   `json:"header_title"`
+	AddrLine          string   `json:"addr_line"`
+	AddrList          []string `json:"addr_list"`
+	Language          string   `json:"language"`
+	IsEN              bool     `json:"is_en"`
+	ActiveRenderer    string   `json:"active_renderer"`
+	Renderers         []string `json:"renderers"`
+	ActiveProtocol    string   `json:"active_protocol"`
+	Protocols         []string `json:"protocols"`
+	ExtraProtocols    []string `json:"extra_protocols"`
+	ParallelProtocols []string `json:"parallel_protocols"`
+	PlayerPosition    int      `json:"player_position"`
+	PlayerSize        int      `json:"player_size"`
+	PlayerHW          bool     `json:"player_hw"`
+	PlayerOntop       bool     `json:"player_ontop"`
+	RTXVideoVSR       bool     `json:"rtx_video_vsr"`
+	RTXVideoHDR       bool     `json:"rtx_video_hdr"`
+	MenubarIcon       int      `json:"menubar_icon"`
+	StartAtLogin      bool     `json:"start_at_login"`
+	CheckUpdate       bool     `json:"check_update"`
+}
+
+func shouldEnableAirPlay(cfg *config.Settings, flagEnabled bool) bool {
+	if flagEnabled {
+		return true
+	}
+	if strings.Contains(strings.ToLower(cfg.MacastProtocol), "airplay") {
+		return true
+	}
+	for _, extra := range cfg.ExtraProtocols {
+		if strings.Contains(strings.ToLower(extra), "airplay") {
+			return true
+		}
+	}
+	return false
+}
+
+func shouldEnableNVA(cfg *config.Settings, flagEnabled bool) bool {
+	if flagEnabled {
+		return true
+	}
+	lower := strings.ToLower(cfg.MacastProtocol)
+	if strings.Contains(lower, "bilibili") || strings.Contains(lower, "nva") || strings.Contains(cfg.MacastProtocol, "哔哩哔哩") {
+		return true
+	}
+	for _, extra := range cfg.ExtraProtocols {
+		el := strings.ToLower(extra)
+		if strings.Contains(el, "bilibili") || strings.Contains(el, "nva") || strings.Contains(extra, "哔哩哔哩") {
+			return true
+		}
+	}
+	return false
+}
+
+func buildRendererByName(name string, cfg *config.Settings, cfgDir, mpvBin string, store *state.Store, logger *slog.Logger, dryRun bool) renderer.Renderer {
+	if dryRun {
+		return renderer.NewNoopRenderer(store, logger)
+	}
+	lower := strings.ToLower(strings.TrimSpace(name))
+	switch {
+	case strings.Contains(lower, "iina"):
+		return renderer.NewIINARenderer(cfg, cfgDir, store, logger)
+	case strings.Contains(lower, "potplayer"):
+		return renderer.NewPotPlayerRenderer(cfg, store, logger)
+	case strings.Contains(lower, "live") || strings.Contains(name, "直播"):
+		return renderer.NewLiveRenderer(cfg, cfgDir, mpvBin, store, logger)
+	case strings.Contains(lower, "web") || strings.Contains(name, "网页"):
+		return renderer.NewWebRenderer(cfg, store, logger)
+	case strings.Contains(lower, "pifm") || strings.Contains(name, "树莓派"):
+		return renderer.NewPIFMRenderer(cfg, store, logger)
+	default:
+		return renderer.NewMPVRenderer(cfg, cfgDir, mpvBin, store, logger)
+	}
+}
+
+func availableRenderersForOS() []string {
+	switch runtime.GOOS {
+	case "darwin":
+		return []string{
+			"MPV",
+			"IINA 播放器（IINA Renderer）",
+			"直播播放器（Live Renderer）",
+			"网页播放器（Web Renderer）",
+		}
+	case "windows":
+		return []string{
+			"MPV",
+			"PotPlayer 播放器（PotPlayer Renderer）",
+			"直播播放器（Live Renderer）",
+			"网页播放器（Web Renderer）",
+		}
+	default:
+		return []string{
+			"MPV",
+			"直播播放器（Live Renderer）",
+			"网页播放器（Web Renderer）",
+			"树莓派 FM 发射（PIFMRDS Renderer）",
+		}
+	}
+}
+
+func openBrowserURL(target string) error {
+	switch runtime.GOOS {
+	case "darwin":
+		return exec.Command("open", target).Start()
+	case "windows":
+		return exec.Command("rundll32", "url.dll,FileProtocolHandler", target).Start()
+	default:
+		return exec.Command("xdg-open", target).Start()
+	}
+}
+
+func openDirectory(dir string) error {
+	switch runtime.GOOS {
+	case "darwin":
+		return exec.Command("open", dir).Start()
+	case "windows":
+		return exec.Command("explorer", dir).Start()
+	default:
+		return exec.Command("xdg-open", dir).Start()
+	}
+}
+
+func main() {
+	var (
+		flagPort    = flag.Int("port", -1, "HTTP server port (0 = auto, overrides config)")
+		flagName    = flag.String("name", "", "DLNA friendly name (overrides config)")
+		flagConfig  = flag.String("config", "", "Path to castdeck_setting.json")
+		flagMPV     = flag.String("mpv", "mpv", "Path to mpv executable")
+		flagAirPlay = flag.Bool("airplay", false, "Enable AirPlay (UxPlay) companion alongside DLNA")
+		flagNVA     = flag.Bool("nva", false, "Enable Bilibili NVA danmaku casting protocol")
+		flagDryRun  = flag.Bool("dry-run", false, "Run with NoopRenderer instead of launching mpv")
+		flagVersion = flag.Bool("version", false, "Print version and exit")
+	)
+	flag.Parse()
+
+	if *flagVersion {
+		fmt.Printf("CastDeck %s\n", server.Version)
+		return
+	}
+
+	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
+
+	cfgPath := *flagConfig
+	cfgDir := ""
+	if cfgPath == "" {
+		dir, err := config.DefaultConfigDir()
+		if err != nil {
+			logger.Error("cannot resolve config directory", "err", err)
+			os.Exit(1)
+		}
+		cfgDir = dir
+		cfgPath = filepath.Join(dir, config.SettingsFile)
+	} else {
+		cfgDir = filepath.Dir(cfgPath)
+	}
+
+	cfg, err := config.Load(cfgPath)
+	if err != nil {
+		logger.Error("failed to load settings", "path", cfgPath, "err", err)
+		os.Exit(1)
+	}
+	if *flagPort >= 0 {
+		cfg.ApplicationPort = *flagPort
+	}
+	if *flagName != "" {
+		cfg.DLNAFriendlyName = *flagName
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	store := state.NewStore(cfg.PlayerDefaultVolume)
+
+	initialBackend := buildRendererByName(cfg.MacastRenderer, cfg, cfgDir, *flagMPV, store, logger, *flagDryRun)
+	rend := renderer.NewSwitchableRenderer(initialBackend)
+	if err := rend.Start(ctx); err != nil {
+		logger.Error("failed to start renderer", "renderer", rend.Name(), "err", err)
+		os.Exit(1)
+	}
+	defer func() { _ = rend.Stop() }()
+
+	nvaProto := nva.NewProtocol(cfg, cfgDir, store, rend, logger)
+	defer func() { _ = nvaProto.Stop() }()
+
+	httpProtocols := []protocol.HTTPProtocol{
+		protocol.NewDLNAProtocol(cfg, server.Version, store, rend, logger),
+		nvaProto,
+	}
+
+	srv := server.New(cfg, cfgPath, store, rend, logger, httpProtocols...)
+
+	var (
+		cfgMu        sync.Mutex
+		reloadMu     sync.Mutex
+		subCancel    context.CancelFunc
+		subWG        sync.WaitGroup
+		boundPort    int
+		portReady    = make(chan int, 1)
+		activeRendID = cfg.MacastRenderer
+	)
+
+	reloadRuntime := func(port int) {
+		reloadMu.Lock()
+		defer reloadMu.Unlock()
+
+		if subCancel != nil {
+			subCancel()
+			subWG.Wait()
+		}
+
+		cfgMu.Lock()
+		enableAirPlay := shouldEnableAirPlay(cfg, *flagAirPlay)
+		enableNVA := shouldEnableNVA(cfg, *flagNVA)
+		startLogin := cfg.StartAtLogin != 0
+		desiredRend := cfg.MacastRenderer
+		usn := cfg.USN
+		blocked := slices.Clone(cfg.BlockedInterfaces)
+		cfgMu.Unlock()
+
+		if desiredRend != activeRendID {
+			nextBackend := buildRendererByName(desiredRend, cfg, cfgDir, *flagMPV, store, logger, *flagDryRun)
+			if err := rend.Swap(ctx, nextBackend); err != nil {
+				logger.Warn("failed to swap renderer", "target", desiredRend, "err", err)
+			} else {
+				activeRendID = desiredRend
+			}
+		}
+
+		if err := autostart.Sync(startLogin); err != nil {
+			logger.Debug("autostart sync skipped", "enabled", startLogin, "err", err)
+		}
+		if !enableNVA {
+			_ = nvaProto.Stop()
+		}
+		if mpvRend, ok := initialBackend.(*renderer.MPVRenderer); ok && strings.EqualFold(rend.Name(), "MPV") {
+			mpvRend.ApplyLiveSettings()
+		}
+
+		subCtx, cancel := context.WithCancel(ctx)
+		subCancel = cancel
+
+		subWG.Add(1)
+		go func() {
+			defer subWG.Done()
+			announcer := ssdp.NewAnnouncer(
+				usn,
+				fmt.Sprintf("CastDeck/%s UPnP/1.0", server.Version),
+				port,
+				blocked,
+				logger,
+			)
+			if err := announcer.Start(subCtx); err != nil {
+				logger.Warn("ssdp announcer stopped with error", "err", err)
+			}
+		}()
+
+		if enableAirPlay {
+			subWG.Add(1)
+			go func() {
+				defer subWG.Done()
+				ap := airplay.NewCompanion(cfg, logger)
+				if err := ap.Start(subCtx); err != nil {
+					logger.Warn("airplay companion stopped with error", "err", err)
+				}
+			}()
+		}
+	}
+	defer func() {
+		reloadMu.Lock()
+		if subCancel != nil {
+			subCancel()
+		}
+		reloadMu.Unlock()
+		subWG.Wait()
+	}()
+
+	srv.SetOnSettingsChanged(func() {
+		p := srv.BoundPort()
+		if p == 0 {
+			p = boundPort
+		}
+		if p > 0 {
+			reloadRuntime(p)
+		}
+		refreshTrayMenu()
+	})
+
+	srv.SetOnListen(func(p int) {
+		select {
+		case portReady <- p:
+		default:
+		}
+		reloadRuntime(p)
+	})
+
+	logger.Info("starting CastDeck", "version", server.Version, "renderer", rend.Name(), "name", cfg.DLNAFriendlyName, "config", cfgPath)
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- srv.Start(ctx)
+	}()
+
+	select {
+	case boundPort = <-portReady:
+	case err := <-errCh:
+		if err != nil {
+			logger.Error("server exited with error", "err", err)
+			os.Exit(1)
+		}
+		return
+	case <-ctx.Done():
+		return
+	}
+
+	getTrayState := func() trayMenuState {
+		cfgMu.Lock()
+		defer cfgMu.Unlock()
+		p := srv.BoundPort()
+		if p == 0 {
+			p = boundPort
+		}
+		ips := config.ActiveIPv4Addresses(cfg.BlockedInterfaces)
+		slices.SortStableFunc(ips, func(a, b string) int {
+			rank := func(ip string) int {
+				switch {
+				case strings.HasPrefix(ip, "192.168."):
+					return 0
+				case strings.HasPrefix(ip, "10."):
+					return 1
+				case strings.HasPrefix(ip, "172."):
+					return 2
+				case strings.HasPrefix(ip, "198.18."):
+					return 4
+				default:
+					return 3
+				}
+			}
+			return rank(a) - rank(b)
+		})
+		addrLine := fmt.Sprintf("127.0.0.1:%d", p)
+		var addrList []string
+		for _, ip := range ips {
+			addrList = append(addrList, fmt.Sprintf("%s:%d", ip, p))
+		}
+		if len(addrList) == 1 {
+			addrLine = addrList[0]
+		} else if len(addrList) > 1 {
+			addrLine = fmt.Sprintf("%s (+%d)", addrList[0], len(addrList)-1)
+		}
+		return trayMenuState{
+			HeaderTitle:       fmt.Sprintf("%s v%s", cfg.DLNAFriendlyName, server.Version),
+			AddrLine:          addrLine,
+			AddrList:          addrList,
+			Language:          cfg.Language,
+			IsEN:              cfg.Language == "en_US",
+			ActiveRenderer:    cfg.MacastRenderer,
+			Renderers:         availableRenderersForOS(),
+			ActiveProtocol:    cfg.MacastProtocol,
+			Protocols:         []string{"DLNA", "哔哩哔哩投屏（Bilibili 投屏）", "AirPlay 投屏（镜像与视频）"},
+			ExtraProtocols:    slices.Clone(cfg.ExtraProtocols),
+			ParallelProtocols: []string{"哔哩哔哩投屏（Bilibili 投屏）", "AirPlay 投屏（镜像与视频）"},
+			PlayerPosition:    cfg.PlayerPosition,
+			PlayerSize:        cfg.PlayerSize,
+			PlayerHW:          cfg.PlayerHW != 0,
+			PlayerOntop:       cfg.PlayerOntop != 0,
+			RTXVideoVSR:       cfg.RTXVideoVSR != 0,
+			RTXVideoHDR:       cfg.RTXVideoHDR != 0,
+			MenubarIcon:       cfg.MenubarIcon,
+			StartAtLogin:      cfg.StartAtLogin != 0,
+			CheckUpdate:       cfg.CheckUpdate != 0,
+		}
+	}
+
+	checkForUpdates := func() {
+		info, err := updater.CheckLatest(nil, server.Version)
+		if err != nil {
+			relURL := (&url.URL{Scheme: "https", Host: "github.com", Path: "/lemonevo/CastDeck/releases"}).String()
+			showTrayAlert("检查更新失败", fmt.Sprintf("无法连接到更新服务器：%v", err), relURL)
+			return
+		}
+		if info.HasUpdate {
+			showTrayAlert(
+				fmt.Sprintf("发现新版本 %s", info.LatestVersion),
+				fmt.Sprintf("当前版本：%s\n最新版本：%s", info.CurrentVersion, info.LatestVersion),
+				info.ReleaseURL,
+			)
+		} else {
+			showTrayAlert(
+				"当前已是最新版本",
+				fmt.Sprintf("当前版本：%s（最新标签：%s）", info.CurrentVersion, info.LatestVersion),
+				"",
+			)
+		}
+	}
+
+	handleTrayAction := func(action string) {
+		p := srv.BoundPort()
+		if p == 0 {
+			p = boundPort
+		}
+		kind, val, _ := strings.Cut(action, ":")
+		switch kind {
+		case "copy":
+			if runtime.GOOS == "darwin" {
+				c := exec.Command("pbcopy")
+				c.Stdin = strings.NewReader(val)
+				_ = c.Run()
+			}
+			return
+		case "action":
+			switch val {
+			case "stop":
+				if err := rend.StopPlayback(); err != nil {
+					logger.Warn("tray stop playback failed", "err", err)
+				}
+			case "open_config":
+				_ = openDirectory(cfgDir)
+			case "settings":
+				u := url.URL{Scheme: "http", Host: fmt.Sprintf("127.0.0.1:%d", p), Path: "/", RawQuery: "page=2"}
+				_ = openBrowserURL(u.String())
+			case "help":
+				u := url.URL{Scheme: "http", Host: fmt.Sprintf("127.0.0.1:%d", p), Path: "/", RawQuery: "page=4"}
+				_ = openBrowserURL(u.String())
+			case "check_update":
+				go checkForUpdates()
+			case "quit":
+				stop()
+			}
+			return
+		}
+
+		cfgMu.Lock()
+		changed := true
+		switch kind {
+		case "renderer":
+			cfg.MacastRenderer = val
+		case "protocol":
+			cfg.MacastProtocol = val
+		case "extra":
+			if slices.Contains(cfg.ExtraProtocols, val) {
+				cfg.ExtraProtocols = slices.DeleteFunc(cfg.ExtraProtocols, func(x string) bool { return x == val })
+			} else {
+				cfg.ExtraProtocols = append(cfg.ExtraProtocols, val)
+			}
+		case "pos":
+			if n, err := strconv.Atoi(val); err == nil && n >= 0 && n <= 4 {
+				cfg.PlayerPosition = n
+			} else {
+				changed = false
+			}
+		case "size":
+			if n, err := strconv.Atoi(val); err == nil && n >= 0 && n <= 4 {
+				cfg.PlayerSize = n
+			} else {
+				changed = false
+			}
+		case "toggle":
+			switch val {
+			case "hw":
+				if cfg.PlayerHW != 0 {
+					cfg.PlayerHW = 0
+				} else {
+					cfg.PlayerHW = 1
+				}
+			case "ontop":
+				if cfg.PlayerOntop != 0 {
+					cfg.PlayerOntop = 0
+				} else {
+					cfg.PlayerOntop = 1
+				}
+			case "vsr":
+				if cfg.RTXVideoVSR != 0 {
+					cfg.RTXVideoVSR = 0
+				} else {
+					cfg.RTXVideoVSR = 1
+				}
+			case "hdr":
+				if cfg.RTXVideoHDR != 0 {
+					cfg.RTXVideoHDR = 0
+				} else {
+					cfg.RTXVideoHDR = 1
+				}
+			case "autostart":
+				if cfg.StartAtLogin != 0 {
+					cfg.StartAtLogin = 0
+				} else {
+					cfg.StartAtLogin = 1
+				}
+			case "update":
+				if cfg.CheckUpdate != 0 {
+					cfg.CheckUpdate = 0
+				} else {
+					cfg.CheckUpdate = 1
+				}
+			default:
+				changed = false
+			}
+		case "icon":
+			if n, err := strconv.Atoi(val); err == nil && n >= 0 && n <= 2 {
+				cfg.MenubarIcon = n
+			} else {
+				changed = false
+			}
+		case "lang":
+			if val == "auto" || val == "zh_CN" || val == "en_US" {
+				cfg.Language = val
+			} else {
+				changed = false
+			}
+		default:
+			changed = false
+		}
+		if changed && cfgPath != "" {
+			if err := config.Save(cfgPath, cfg); err != nil {
+				logger.Warn("tray failed to save settings", "err", err)
+			}
+		}
+		cfgMu.Unlock()
+		if changed {
+			reloadRuntime(p)
+			refreshTrayMenu()
+		}
+	}
+
+	runWithTray(ctx, getTrayState, handleTrayAction)
+	stop()
+	if err := <-errCh; err != nil {
+		logger.Error("server exited with error", "err", err)
+		os.Exit(1)
+	}
+	logger.Info("CastDeck stopped cleanly")
+}
