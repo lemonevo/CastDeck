@@ -41,13 +41,14 @@ type Protocol struct {
 	logger     *slog.Logger
 	httpClient *http.Client
 
-	mu        sync.Mutex
-	sessions  map[*session]struct{}
-	lastPos   string
-	lastDur   string
-	lastSt    state.TransportState
-	playList  []EpisodeItem
-	playIndex int
+	mu           sync.Mutex
+	sessions     map[*session]struct{}
+	lastPos      string
+	lastDur      string
+	lastSt       state.TransportState
+	mediaPlaying bool
+	playList     []EpisodeItem
+	playIndex    int
 }
 
 type session struct {
@@ -104,13 +105,52 @@ func (p *Protocol) Stop() error {
 	return nil
 }
 
-// RegisterRoutes mounts the Bilibili NirvanaControl SCPD and NVA session hijack endpoints.
+// RegisterRoutes mounts the Bilibili NirvanaControl SCPD, action/event endpoints, and NVA session hijack.
 func (p *Protocol) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/dlna/NirvanaControl.xml", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", `text/xml; charset="utf-8"`)
 		_, _ = w.Write([]byte(nirvanaControlSCPD))
 	})
+	mux.HandleFunc("/NirvanaControl/action", p.handleNirvanaAction)
+	mux.HandleFunc("/NirvanaControl/event", p.handleNirvanaEvent)
 	mux.HandleFunc("/nva/", p.handleNVASession)
+}
+
+func (p *Protocol) handleNirvanaAction(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	action := strings.Trim(r.Header.Get("SOAPACTION"), `"`)
+	if idx := strings.LastIndex(action, "#"); idx >= 0 {
+		action = action[idx+1:]
+	}
+	if action == "" {
+		action = "GetAppInfo"
+	}
+	var fields strings.Builder
+	switch action {
+	case "GetAppInfo":
+		fields.WriteString(`<PackageName>com.xiaodianshi.tv.yst</PackageName><AppKey>0000000000000000</AppKey><Signature>0000000000000000</Signature><CurrentSignedIn>1</CurrentSignedIn>`)
+	case "GetAccountInfo":
+		fields.WriteString(`<VipInfo>0</VipInfo>`)
+	}
+	w.Header().Set("Content-Type", `text/xml; charset="utf-8"`)
+	w.Header().Set("EXT", "")
+	_, _ = fmt.Fprintf(w, `<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body><u:%sResponse xmlns:u="urn:app-bilibili-com:service:NirvanaControl:3">%s</u:%sResponse></s:Body></s:Envelope>`, action, fields.String(), action)
+}
+
+func (p *Protocol) handleNirvanaEvent(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case "SUBSCRIBE":
+		w.Header().Set("SID", "uuid:"+p.cfg.USN)
+		w.Header().Set("TIMEOUT", "Second-1800")
+		w.WriteHeader(http.StatusOK)
+	case "UNSUBSCRIBE":
+		w.WriteHeader(http.StatusOK)
+	default:
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+	}
 }
 
 func (p *Protocol) handleNVASession(w http.ResponseWriter, r *http.Request) {
@@ -129,8 +169,12 @@ func (p *Protocol) handleNVASession(w http.ResponseWriter, r *http.Request) {
 		p.logger.Warn("nva hijack failed", "err", err)
 		return
 	}
-	resp := fmt.Sprintf("HTTP/1.1 200 OK\r\nSession: %s\r\nUUID: %s\r\nNvaVersion: 1\r\nContent-Length: 0\r\n\r\n",
-		r.Header.Get("Session"), p.cfg.USN)
+	protoLine := "HTTP/1.1 200 OK"
+	if r.Header.Get("X-CastDeck-NVA") == "1" {
+		protoLine = "NVA/1.0 200 OK"
+	}
+	resp := fmt.Sprintf("%s\r\nSession: %s\r\nUUID: %s\r\nNvaVersion: 1\r\nContent-Length: 0\r\n\r\n",
+		protoLine, r.Header.Get("Session"), p.cfg.USN)
 	_, _ = rw.WriteString(resp)
 	_ = rw.Flush()
 
@@ -167,6 +211,18 @@ func (p *Protocol) onStateChanged(snap state.Snapshot) {
 	p.lastPos = snap.Position
 	p.lastDur = snap.Duration
 	p.lastSt = snap.TransportState
+	sendPlaySuccess := false
+	if stChanged {
+		switch snap.TransportState {
+		case state.StatePlaying:
+			if !p.mediaPlaying {
+				p.mediaPlaying = true
+				sendPlaySuccess = true
+			}
+		case state.StateNoMediaPresent, state.StateStopped:
+			p.mediaPlaying = false
+		}
+	}
 	p.mu.Unlock()
 
 	if posChanged {
@@ -181,6 +237,9 @@ func (p *Protocol) onStateChanged(snap state.Snapshot) {
 	if stChanged {
 		switch snap.TransportState {
 		case state.StatePlaying:
+			if sendPlaySuccess {
+				p.broadcast("PLAY_SUCCESS", nil)
+			}
 			p.broadcast("OnPlayState", map[string]any{"playState": 4})
 		case state.StatePausedPlayback:
 			p.broadcast("OnPlayState", map[string]any{"playState": 5})
@@ -428,14 +487,40 @@ func (s *session) playResolved(videoURL, audioURL, start string) {
 	if videoURL == "" {
 		return
 	}
+	s.proto.mu.Lock()
+	s.proto.mediaPlaying = false
+	s.proto.mu.Unlock()
+
 	_ = s.proto.renderer.SetMediaURL(videoURL, start)
 	if audioURL != "" {
 		_ = s.proto.renderer.SetAudioFile(audioURL)
 	}
 	_ = s.proto.renderer.SetSpeed(s.desireSpeed)
-	if fullTitle := strings.TrimSpace(s.title + " " + s.titleP); fullTitle != "" {
+	fullTitle := strings.TrimSpace(s.title + " " + s.titleP)
+	if fullTitle != "" {
 		_ = s.proto.renderer.SetMediaTitle(fullTitle)
 	}
+
+	contentType := 1
+	if s.epid != 0 {
+		contentType = 2
+	}
+	if s.roomID != 0 {
+		contentType = 4
+	}
+	aidInt, _ := strconv.Atoi(s.aid)
+	cidInt, _ := strconv.Atoi(s.cid)
+	s.proto.broadcast("OnEpisodeSwitch", map[string]any{
+		"playItem": map[string]any{
+			"aid":         aidInt,
+			"cid":         cidInt,
+			"contentType": contentType,
+			"epId":        s.epid,
+			"seasonId":    s.seasonID,
+		},
+		"qnDesc": s.qnSummary,
+		"title":  fullTitle,
+	})
 	s.proto.broadcast("OnPlayState", map[string]any{"playState": 3})
 	s.proto.broadcast("OnQnSwitch", s.qnSummary)
 	s.proto.broadcast("OnDanmakuSwitch", map[string]any{"open": s.danmakuOpen})

@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -206,5 +207,82 @@ func TestPluginEndpointsAndUnescapedLaunchParam(t *testing.T) {
 	loaded, err := config.Load(cfgPath)
 	if err != nil || loaded.MacastProtocol != "AirPlay 投屏（镜像与视频）" {
 		t.Fatalf("expected persisted MacastProtocol, got %+v (err=%v)", loaded, err)
+	}
+}
+
+type singleConnListener struct {
+	ch   chan net.Conn
+	done chan struct{}
+}
+
+func (l *singleConnListener) Accept() (net.Conn, error) {
+	select {
+	case c := <-l.ch:
+		return c, nil
+	case <-l.done:
+		return nil, net.ErrClosed
+	}
+}
+
+func (l *singleConnListener) Close() error {
+	select {
+	case <-l.done:
+	default:
+		close(l.done)
+	}
+	return nil
+}
+
+func (l *singleConnListener) Addr() net.Addr {
+	return &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 49542}
+}
+
+func TestNVAListenerRewritesProtocolHandshake(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/nva/", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "SETUP" || r.Header.Get("X-CastDeck-NVA") != "1" {
+			http.Error(w, "bad nva header", http.StatusBadRequest)
+			return
+		}
+		hj, ok := w.(http.Hijacker)
+		if !ok {
+			http.Error(w, "no hijack", http.StatusInternalServerError)
+			return
+		}
+		conn, rw, err := hj.Hijack()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		_, _ = rw.WriteString("NVA/1.0 200 OK\r\nSession: " + r.Header.Get("Session") + "\r\nContent-Length: 0\r\n\r\n")
+		_ = rw.Flush()
+	})
+
+	ln := &singleConnListener{
+		ch:   make(chan net.Conn, 1),
+		done: make(chan struct{}),
+	}
+	defer ln.Close()
+
+	srv := &http.Server{Handler: mux}
+	go func() { _ = srv.Serve(wrapNVAListener(ln)) }()
+	defer srv.Close()
+
+	clientConn, serverConn := net.Pipe()
+	defer clientConn.Close()
+	ln.ch <- serverConn
+
+	go func() {
+		_, _ = clientConn.Write([]byte("SETUP /nva/123 NVA/1.0\r\nHost: localhost\r\nSession: abc-1\r\n\r\n"))
+	}()
+
+	buf := make([]byte, 512)
+	n, err := clientConn.Read(buf)
+	if err != nil && n == 0 {
+		t.Fatalf("read response: %v", err)
+	}
+	resp := string(buf[:n])
+	if !strings.HasPrefix(resp, "NVA/1.0 200 OK\r\n") || !strings.Contains(resp, "Session: abc-1") {
+		t.Fatalf("unexpected NVA handshake response: %q", resp)
 	}
 }

@@ -1,10 +1,12 @@
 package nva
 
 import (
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"castdeck/internal/config"
 	"castdeck/internal/renderer"
@@ -95,5 +97,92 @@ func TestParseVideoInfoResponse(t *testing.T) {
 	}
 	if title != "测试合集" || len(items) != 2 || idx != 1 || items[0].Title != "第一集" || items[1].Title != "P2" {
 		t.Fatalf("unexpected video info result: title=%q idx=%d items=%+v", title, idx, items)
+	}
+}
+
+func TestDefaultCredentialsAndNirvanaControlRoutes(t *testing.T) {
+	t.Setenv("MACAST_NVA_APPKEY", "")
+	t.Setenv("MACAST_NVA_APPSEC", "")
+	k, sec := resolveAppCredentials("", "")
+	if k != defaultNVAAppKey || sec != defaultNVAAppSec {
+		t.Fatalf("expected default TV credentials, got key=%q sec=%q", k, sec)
+	}
+
+	cfg := config.DefaultSettings()
+	store := state.NewStore(80)
+	p := NewProtocol(cfg, t.TempDir(), store, renderer.NewNoopRenderer(store, nil), nil)
+	mux := http.NewServeMux()
+	p.RegisterRoutes(mux)
+
+	req := httptest.NewRequest(http.MethodPost, "/NirvanaControl/action", strings.NewReader("<s:Envelope/>")) 
+	req.Header.Set("SOAPACTION", `"urn:app-bilibili-com:service:NirvanaControl:3#GetAppInfo"`)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "com.xiaodianshi.tv.yst") {
+		t.Fatalf("unexpected NirvanaControl action response: %d %s", rec.Code, rec.Body.String())
+	}
+
+	subReq := httptest.NewRequest("SUBSCRIBE", "/NirvanaControl/event", nil)
+	subRec := httptest.NewRecorder()
+	mux.ServeHTTP(subRec, subReq)
+	if subRec.Code != http.StatusOK || !strings.HasPrefix(subRec.Header().Get("SID"), "uuid:") {
+		t.Fatalf("unexpected NirvanaControl event response: %d headers=%v", subRec.Code, subRec.Header())
+	}
+}
+
+func TestPlaySuccessAndEpisodeSwitchBroadcast(t *testing.T) {
+	cfg := config.DefaultSettings()
+	store := state.NewStore(80)
+	p := NewProtocol(cfg, t.TempDir(), store, renderer.NewNoopRenderer(store, nil), nil)
+
+	clientConn, serverConn := net.Pipe()
+	defer clientConn.Close()
+	defer serverConn.Close()
+
+	sess := &session{
+		proto:       p,
+		conn:        serverConn,
+		aid:         "100",
+		cid:         "200",
+		playURLType: 1,
+		desireSpeed: 1.0,
+		title:       "Demo",
+	}
+	p.mu.Lock()
+	p.sessions[sess] = struct{}{}
+	p.mu.Unlock()
+
+	done := make(chan []Frame, 1)
+	go func() {
+		_ = clientConn.SetReadDeadline(time.Now().Add(2 * time.Second))
+		var all []byte
+		buf := make([]byte, 4096)
+		for {
+			n, err := clientConn.Read(buf)
+			if n > 0 {
+				all = append(all, buf[:n]...)
+			}
+			if err != nil {
+				break
+			}
+		}
+		frames, _ := ParseFrames(all)
+		done <- frames
+	}()
+
+	sess.playResolved("http"+"://example.com/v.mp4", "", "0")
+	store.Update(func(st *state.Snapshot) {
+		st.TransportState = state.StatePlaying
+	})
+	_ = serverConn.Close()
+
+	frames := <-done
+	var methods []string
+	for _, f := range frames {
+		methods = append(methods, f.Method)
+	}
+	joined := strings.Join(methods, ",")
+	if !strings.Contains(joined, "OnEpisodeSwitch") || !strings.Contains(joined, "PLAY_SUCCESS") {
+		t.Fatalf("expected OnEpisodeSwitch and PLAY_SUCCESS, got methods=%v", methods)
 	}
 }

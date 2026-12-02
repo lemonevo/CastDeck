@@ -52,12 +52,23 @@ type PlayURLResult struct {
 	Quality  QualitySummary
 }
 
+const (
+	defaultNVAAppKey = "4ebafd7c4951b366"
+	defaultNVAAppSec = "8cb98205e9b2ad3669aad0fce12a4c13"
+)
+
 func resolveAppCredentials(appKey, appSecret string) (string, string) {
 	if strings.TrimSpace(appKey) == "" {
 		appKey = strings.TrimSpace(os.Getenv("MACAST_NVA_APPKEY"))
 	}
+	if appKey == "" {
+		appKey = defaultNVAAppKey
+	}
 	if strings.TrimSpace(appSecret) == "" {
 		appSecret = strings.TrimSpace(os.Getenv("MACAST_NVA_APPSEC"))
+	}
+	if appSecret == "" {
+		appSecret = defaultNVAAppSec
 	}
 	return appKey, appSecret
 }

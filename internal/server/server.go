@@ -146,7 +146,7 @@ func (s *Server) Start(ctx context.Context) error {
 	s.logger.Info("http server listening", "addr", ln.Addr().String())
 	errCh := make(chan error, 1)
 	go func() {
-		if serveErr := s.httpSrv.Serve(ln); serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
+		if serveErr := s.httpSrv.Serve(wrapNVAListener(ln)); serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
 			errCh <- serveErr
 		}
 		close(errCh)
