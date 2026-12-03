@@ -114,6 +114,9 @@ func (r *IINARenderer) StopPlayback() error {
 // --no-stdin is required when iina-cli is spawned as a subprocess whose stdin is
 // /dev/null or a pipe; otherwise iina-cli tries to read media from stdin and
 // fails with "Cannot open file or stream!".
+// Note: in iina-cli syntax (`iina-cli [arguments] [files] [-- mpv_option ...]`),
+// `--` introduces raw mpv options rather than files, so mediaURL must appear
+// directly without a preceding `--`.
 func BuildIINAArgs(ipcPath string, startSec int, mediaURL string) []string {
 	args := []string{
 		"--no-stdin",
@@ -123,7 +126,7 @@ func BuildIINAArgs(ipcPath string, startSec int, mediaURL string) []string {
 	if startSec > 0 {
 		args = append(args, fmt.Sprintf("--mpv-start=%d", startSec))
 	}
-	args = append(args, "--", mediaURL)
+	args = append(args, mediaURL)
 	return args
 }
 
@@ -159,7 +162,12 @@ func (r *IINARenderer) SetMediaURL(mediaURL string, start string) error {
 			r.mu.Lock()
 			r.fileLoaded = false
 			r.mu.Unlock()
-			if err := r.sendCommand([]any{"loadfile", mediaURL, "replace", "-1", fmt.Sprintf("start=%d", startSec)}); err == nil {
+			if startSec > 0 {
+				r.deferOnFileLoaded("start_seek", func() {
+					_ = r.sendCommand([]any{"seek", startSec, "absolute"})
+				})
+			}
+			if err := r.sendCommand([]any{"loadfile", mediaURL, "replace"}); err == nil {
 				return nil
 			}
 		}

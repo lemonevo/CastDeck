@@ -141,10 +141,13 @@ func TestSwitchableRendererAndIINAStartParsing(t *testing.T) {
 	}
 
 	iinaArgs := BuildIINAArgs("/tmp/iina.sock", 30, "https://example.com/video.mp4")
-	for _, want := range []string{"--no-stdin", "--keep-running", "--mpv-input-ipc-server=/tmp/iina.sock", "--mpv-start=30", "--", "https://example.com/video.mp4"} {
+	for _, want := range []string{"--no-stdin", "--keep-running", "--mpv-input-ipc-server=/tmp/iina.sock", "--mpv-start=30", "https://example.com/video.mp4"} {
 		if !slices.Contains(iinaArgs, want) {
 			t.Fatalf("expected %q in IINA args: %v", want, iinaArgs)
 		}
+	}
+	if slices.Contains(iinaArgs, "--") {
+		t.Fatalf("did not expect -- before mediaURL in iina-cli args (in iina-cli -- introduces raw mpv options): %v", iinaArgs)
 	}
 	if iinaArgsNoStart := BuildIINAArgs("/tmp/iina.sock", 0, "https://example.com/live.m3u8"); slices.Contains(iinaArgsNoStart, "--mpv-start=0") {
 		t.Fatalf("did not expect --mpv-start=0 when startSec is 0: %v", iinaArgsNoStart)

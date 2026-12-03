@@ -206,10 +206,10 @@ class IINARenderer(MPVRenderer):
             '--no-stdin',
             '--keep-running',
             f'--mpv-input-ipc-server={self.mpv_sock}',
-            f'--mpv-start={start}',
-            '--',
-            url,
         ]
+        if start > 0:
+            params.append(f'--mpv-start={start}')
+        params.append(url)
         logger.info("Starting IINA: %s", self.path)
         cherrypy.engine.publish('mpv_start')
         try:
