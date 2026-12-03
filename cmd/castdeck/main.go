@@ -4,6 +4,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/url"
 	"os"
@@ -192,6 +193,14 @@ func main() {
 		logger.Error("failed to load settings", "path", cfgPath, "err", err)
 		os.Exit(1)
 	}
+
+	// Tee logs to a file as well so problems can be diagnosed even when the app
+	// is launched from Finder/Dock (where stdout is not visible).
+	if logFile, ferr := os.OpenFile(filepath.Join(cfgDir, "nva-plugin.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644); ferr == nil {
+		logger = slog.New(slog.NewTextHandler(io.MultiWriter(os.Stdout, logFile), &slog.HandlerOptions{Level: slog.LevelInfo}))
+		defer logFile.Close()
+	}
+
 	if *flagPort >= 0 {
 		cfg.ApplicationPort = *flagPort
 	}

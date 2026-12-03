@@ -637,24 +637,24 @@ func (s *Server) builtInComponents() []map[string]any {
 			"desc":     "内置 DLNA / UPnP 投屏接收协议",
 		},
 		{
-			"type":             "protocol",
-			"protocol":         "NVAProtocol",
-			"title":            "哔哩哔哩投屏（Bilibili 投屏）",
-			"version":          "0.34",
-			"platform":         "darwin,win32,linux",
-			"author":           "lemonevo",
+			"type":              "protocol",
+			"protocol":          "NVAProtocol",
+			"title":             "哔哩哔哩投屏（Bilibili 投屏）",
+			"version":           "0.34",
+			"platform":          "darwin,win32,linux",
+			"author":            "lemonevo",
 			"supports_parallel": true,
-			"desc":             "内置 B 站弹幕投屏协议（支持弹幕、倍速与 1080P）",
+			"desc":              "内置 B 站弹幕投屏协议（支持弹幕、倍速与 1080P）",
 		},
 		{
-			"type":             "protocol",
-			"protocol":         "AirPlayProtocol",
-			"title":            "AirPlay 投屏（镜像与视频）",
-			"version":          "0.32",
-			"platform":         "darwin,win32,linux",
-			"author":           "lemonevo",
+			"type":              "protocol",
+			"protocol":          "AirPlayProtocol",
+			"title":             "AirPlay 投屏（镜像与视频）",
+			"version":           "0.32",
+			"platform":          "darwin,win32,linux",
+			"author":            "lemonevo",
 			"supports_parallel": true,
-			"desc":             "内置 AirPlay 隔空播放接收协议（基于 UxPlay）",
+			"desc":              "内置 AirPlay 隔空播放接收协议（基于 UxPlay）",
 		},
 	}
 }
@@ -704,6 +704,12 @@ func (g *gzipResponseWriter) Write(p []byte) (int, error) {
 
 func withGzip(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// NVA session handshakes hijack the raw connection; a gzip wrapper would
+		// hide the http.Hijacker interface and break the handshake, so bypass it.
+		if r.Header.Get("X-CastDeck-NVA") == "1" {
+			next.ServeHTTP(w, r)
+			return
+		}
 		if !strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
 			next.ServeHTTP(w, r)
 			return

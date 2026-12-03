@@ -85,9 +85,9 @@ func NewDLNAProtocol(cfg *config.Settings, version string, store *state.Store, r
 	return p
 }
 
-func (p *DLNAProtocol) Name() string               { return "DLNA" }
+func (p *DLNAProtocol) Name() string                { return "DLNA" }
 func (p *DLNAProtocol) Start(context.Context) error { return nil }
-func (p *DLNAProtocol) Stop() error                { return nil }
+func (p *DLNAProtocol) Stop() error                 { return nil }
 
 // RegisterRoutes mounts UPnP description, SCPD XMLs, SOAP actions, and GENA events.
 func (p *DLNAProtocol) RegisterRoutes(mux *http.ServeMux) {
@@ -150,9 +150,20 @@ func (p *DLNAProtocol) BuildDescriptionXML() []byte {
 	friendly := html.EscapeString(p.cfg.DLNAFriendlyName)
 	usn := html.EscapeString(p.cfg.USN)
 	ver := html.EscapeString(p.version)
+	manufacturer := "Macast contributors"
+	modelDesc := "DLNA renderer with NVIDIA RTX Video support (Go)"
+	modelName := "CastDeck"
+	modelURL := ""
 	headerExtra := ""
 	serviceExtra := ""
 	if isNVAEnabled(p.cfg) {
+		// Present as a Bilibili TV ("我的小电视" / "云视听小电视") so the Bilibili
+		// client recognises this receiver and offers the NVA (danmaku) casting
+		// flow, mirroring the upstream Python NVA plugin's device description.
+		friendly = html.EscapeString("我的小电视")
+		manufacturer = "Bilibili Inc."
+		modelDesc = html.EscapeString("云视听小电视")
+		modelURL = "<modelURL>https://app.bilibili.com/</modelURL>"
 		headerExtra = `
         <X_brandName>CastDeck</X_brandName>
         <hostVersion>25</hostVersion>
@@ -178,9 +189,9 @@ func (p *DLNAProtocol) BuildDescriptionXML() []byte {
         <deviceType>urn:schemas-upnp-org:device:MediaRenderer:1</deviceType>
         <UDN>uuid:%s</UDN>
         <friendlyName>%s</friendlyName>
-        <manufacturer>Macast contributors</manufacturer>
-        <modelDescription>DLNA renderer with NVIDIA RTX Video support (Go)</modelDescription>
-        <modelName>CastDeck</modelName>
+        <manufacturer>%s</manufacturer>
+        <modelDescription>%s</modelDescription>
+        <modelName>%s</modelName>%s
         <modelNumber>%s</modelNumber>
         <serialNumber>1024</serialNumber>
         <dlna:X_DLNADOC xmlns:dlna="urn:schemas-dlna-org:device-1-0">DMR-1.50</dlna:X_DLNADOC>%s
@@ -208,7 +219,7 @@ func (p *DLNAProtocol) BuildDescriptionXML() []byte {
             </service>%s
         </serviceList>
     </device>
-</root>`, usn, friendly, ver, headerExtra, nsAVTransport, nsRenderingCtrl, nsConnManager, serviceExtra))
+</root>`, usn, friendly, manufacturer, modelDesc, modelName, modelURL, ver, headerExtra, nsAVTransport, nsRenderingCtrl, nsConnManager, serviceExtra))
 }
 
 func (p *DLNAProtocol) handleSOAPAction(service, namespace string) http.HandlerFunc {

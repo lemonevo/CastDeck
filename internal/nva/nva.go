@@ -93,7 +93,7 @@ func NewProtocol(cfg *config.Settings, configDir string, store *state.Store, r r
 	return p
 }
 
-func (p *Protocol) Name() string               { return "Bilibili NVA" }
+func (p *Protocol) Name() string                { return "Bilibili NVA" }
 func (p *Protocol) Start(context.Context) error { return nil }
 func (p *Protocol) Stop() error {
 	p.mu.Lock()
@@ -169,10 +169,15 @@ func (p *Protocol) handleNVASession(w http.ResponseWriter, r *http.Request) {
 		p.logger.Warn("nva hijack failed", "err", err)
 		return
 	}
-	protoLine := "HTTP/1.1 200 OK"
-	if r.Header.Get("X-CastDeck-NVA") == "1" {
+	// Echo the protocol token the client originally sent ("NVA/1.0" or "HTTP/1.0").
+	// The listener records it in X-CastDeck-NVA-Protocol; fall back to a plain
+	// HTTP/1.0 handshake for direct (non-listener) requests.
+	protoLine := "HTTP/1.0 200 OK"
+	if proto := strings.TrimSpace(r.Header.Get("X-CastDeck-NVA-Protocol")); strings.Contains(proto, "NVA") {
 		protoLine = "NVA/1.0 200 OK"
 	}
+	p.logger.Info("nva session setup", "method", method, "path", r.URL.Path,
+		"proto", r.Header.Get("X-CastDeck-NVA-Protocol"), "session", r.Header.Get("Session"), "reply", protoLine)
 	resp := fmt.Sprintf("%s\r\nSession: %s\r\nUUID: %s\r\nNvaVersion: 1\r\nContent-Length: 0\r\n\r\n",
 		protoLine, r.Header.Get("Session"), p.cfg.USN)
 	_, _ = rw.WriteString(resp)
@@ -342,6 +347,7 @@ func (s *session) run() {
 }
 
 func (s *session) handleCommand(f Frame) {
+	s.proto.logger.Info("nva command", "method", f.Method)
 	switch f.Method {
 	case "GetVolume":
 		s.sendResponse(f.Counter, map[string]any{"volume": s.proto.store.Snapshot().Volume})

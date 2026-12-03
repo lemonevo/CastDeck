@@ -238,51 +238,77 @@ func (l *singleConnListener) Addr() net.Addr {
 }
 
 func TestNVAListenerRewritesProtocolHandshake(t *testing.T) {
-	mux := http.NewServeMux()
-	mux.HandleFunc("/nva/", func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != "SETUP" || r.Header.Get("X-CastDeck-NVA") != "1" {
-			http.Error(w, "bad nva header", http.StatusBadRequest)
-			return
-		}
-		hj, ok := w.(http.Hijacker)
-		if !ok {
-			http.Error(w, "no hijack", http.StatusInternalServerError)
-			return
-		}
-		conn, rw, err := hj.Hijack()
-		if err != nil {
-			return
-		}
-		defer conn.Close()
-		_, _ = rw.WriteString("NVA/1.0 200 OK\r\nSession: " + r.Header.Get("Session") + "\r\nContent-Length: 0\r\n\r\n")
-		_ = rw.Flush()
-	})
-
-	ln := &singleConnListener{
-		ch:   make(chan net.Conn, 1),
-		done: make(chan struct{}),
+	// Real Bilibili clients open the NVA session with "SETUP /projection HTTP/1.0"
+	// (and may advertise gzip); the listener must route it to /nva/ and keep the
+	// connection hijackable despite the gzip middleware.
+	cases := []struct {
+		name      string
+		reqLine   string
+		extraHdr  string
+		wantProto string
+	}{
+		{"real client /projection HTTP/1.0 + gzip", "SETUP /projection HTTP/1.0", "Accept-Encoding: gzip\r\n", "HTTP/1.0"},
+		{"legacy /nva NVA/1.0", "SETUP /nva/123 NVA/1.0", "", "NVA/1.0"},
+		{"restore on arbitrary path", "RESTORE /whatever HTTP/1.0", "", "HTTP/1.0"},
 	}
-	defer ln.Close()
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			mux := http.NewServeMux()
+			mux.HandleFunc("/nva/", func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != "SETUP" && r.Method != "RESTORE" {
+					http.Error(w, "bad method", http.StatusBadRequest)
+					return
+				}
+				if r.Header.Get("X-CastDeck-NVA") != "1" {
+					http.Error(w, "bad nva header", http.StatusBadRequest)
+					return
+				}
+				proto := "HTTP/1.0"
+				if strings.Contains(r.Header.Get("X-CastDeck-NVA-Protocol"), "NVA") {
+					proto = "NVA/1.0"
+				}
+				hj, ok := w.(http.Hijacker)
+				if !ok {
+					http.Error(w, "no hijack", http.StatusInternalServerError)
+					return
+				}
+				conn, rw, err := hj.Hijack()
+				if err != nil {
+					return
+				}
+				defer conn.Close()
+				_, _ = rw.WriteString(proto + " 200 OK\r\nSession: " + r.Header.Get("Session") + "\r\nContent-Length: 0\r\n\r\n")
+				_ = rw.Flush()
+			})
 
-	srv := &http.Server{Handler: mux}
-	go func() { _ = srv.Serve(wrapNVAListener(ln)) }()
-	defer srv.Close()
+			ln := &singleConnListener{
+				ch:   make(chan net.Conn, 1),
+				done: make(chan struct{}),
+			}
+			defer ln.Close()
 
-	clientConn, serverConn := net.Pipe()
-	defer clientConn.Close()
-	ln.ch <- serverConn
+			// Wrap with the real gzip middleware to prove NVA requests bypass it.
+			srv := &http.Server{Handler: withGzip(mux)}
+			go func() { _ = srv.Serve(wrapNVAListener(ln)) }()
+			defer srv.Close()
 
-	go func() {
-		_, _ = clientConn.Write([]byte("SETUP /nva/123 NVA/1.0\r\nHost: localhost\r\nSession: abc-1\r\n\r\n"))
-	}()
+			clientConn, serverConn := net.Pipe()
+			defer clientConn.Close()
+			ln.ch <- serverConn
 
-	buf := make([]byte, 512)
-	n, err := clientConn.Read(buf)
-	if err != nil && n == 0 {
-		t.Fatalf("read response: %v", err)
-	}
-	resp := string(buf[:n])
-	if !strings.HasPrefix(resp, "NVA/1.0 200 OK\r\n") || !strings.Contains(resp, "Session: abc-1") {
-		t.Fatalf("unexpected NVA handshake response: %q", resp)
+			go func() {
+				_, _ = clientConn.Write([]byte(tc.reqLine + "\r\nHost: localhost\r\n" + tc.extraHdr + "Session: abc-1\r\n\r\n"))
+			}()
+
+			buf := make([]byte, 512)
+			n, err := clientConn.Read(buf)
+			if err != nil && n == 0 {
+				t.Fatalf("read response: %v", err)
+			}
+			resp := string(buf[:n])
+			if !strings.HasPrefix(resp, tc.wantProto+" 200 OK\r\n") || !strings.Contains(resp, "Session: abc-1") {
+				t.Fatalf("unexpected NVA handshake response: %q", resp)
+			}
+		})
 	}
 }
