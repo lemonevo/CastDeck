@@ -355,7 +355,7 @@ static MacastTrayDelegate *gTrayDelegate = nil;
     [menu addItem:[self makeActionItem:(isEN ? @"Settings" : @"设置") actionKey:@"action:settings" checked:NO keyEquiv:@","]];
     [menu addItem:[NSMenuItem separatorItem]];
 
-    // 更多：状态栏图标 / 语言 / 开机自启 / 自动检查更新 / 打开配置目录 / 帮助
+    // 更多：外观与语言 | 系统 | 文件与帮助（移除与一级目录重复且未实现的「自动检查更新」）
     NSMenu *moreSub = [[NSMenu alloc] init];
     NSMenu *iconSub = [[NSMenu alloc] init];
     NSArray *iconLabels = isEN
@@ -377,9 +377,7 @@ static MacastTrayDelegate *gTrayDelegate = nil;
     [moreSub addItem:[NSMenuItem separatorItem]];
 
     BOOL startAtLogin = [state[@"start_at_login"] boolValue];
-    BOOL checkUpdate = [state[@"check_update"] boolValue];
     [moreSub addItem:[self makeStayOpenItem:(isEN ? @"Start at Login" : @"开机自启") actionKey:@"toggle:autostart" groupKey:nil checked:startAtLogin]];
-    [moreSub addItem:[self makeStayOpenItem:(isEN ? @"Check Updates Automatically" : @"自动检查更新") actionKey:@"toggle:update" groupKey:nil checked:checkUpdate]];
     [moreSub addItem:[NSMenuItem separatorItem]];
     [moreSub addItem:[self makeActionItem:(isEN ? @"Open Config Directory" : @"打开配置目录") actionKey:@"action:open_config" checked:NO keyEquiv:@""]];
     [moreSub addItem:[self makeActionItem:(isEN ? @"Help" : @"帮助") actionKey:@"action:help" checked:NO keyEquiv:@""]];
@@ -387,10 +385,17 @@ static MacastTrayDelegate *gTrayDelegate = nil;
     [menu addItem:[self makeSubmenuItem:(isEN ? @"More" : @"更多") submenu:moreSub]];
     [menu addItem:[NSMenuItem separatorItem]];
 
-    // 投屏：地址 / 停止播放 / 投屏协议列表
+    // 投屏：投屏协议列表 | 本机局域网地址
     NSMenu *castSub = [[NSMenu alloc] init];
+    NSArray *protocols = [state[@"protocols"] isKindOfClass:[NSArray class]] ? state[@"protocols"] : @[@"DLNA"];
+    NSArray *enabledProtos = [state[@"enabled_protocols"] isKindOfClass:[NSArray class]] ? state[@"enabled_protocols"] : @[@"DLNA"];
+    for (NSString *p in protocols) {
+        BOOL enabled = [enabledProtos containsObject:p];
+        [castSub addItem:[self makeStayOpenItem:p actionKey:[NSString stringWithFormat:@"protocol:%@", p] groupKey:@"protocol" checked:enabled]];
+    }
     NSArray *addrList = [state[@"addr_list"] isKindOfClass:[NSArray class]] ? state[@"addr_list"] : @[];
     if (addrLine.length > 0) {
+        [castSub addItem:[NSMenuItem separatorItem]];
         if (addrList.count > 1) {
             NSMenu *addrSub = [[NSMenu alloc] init];
             for (NSString *entry in addrList) {
@@ -398,25 +403,17 @@ static MacastTrayDelegate *gTrayDelegate = nil;
             }
             [castSub addItem:[self makeSubmenuItem:addrLine submenu:addrSub]];
         } else {
-            NSMenuItem *addrItem = [[NSMenuItem alloc] initWithTitle:addrLine action:nil keyEquivalent:@""];
-            [addrItem setEnabled:NO];
-            [castSub addItem:addrItem];
+            [castSub addItem:[self makeActionItem:addrLine actionKey:[NSString stringWithFormat:@"copy:%@", addrLine] checked:NO keyEquiv:@""]];
         }
-        [castSub addItem:[NSMenuItem separatorItem]];
-    }
-    [castSub addItem:[self makeActionItem:(isEN ? @"Stop Playback" : @"停止播放") actionKey:@"action:stop" checked:NO keyEquiv:@""]];
-    [castSub addItem:[NSMenuItem separatorItem]];
-    NSArray *protocols = [state[@"protocols"] isKindOfClass:[NSArray class]] ? state[@"protocols"] : @[@"DLNA"];
-    NSArray *enabledProtos = [state[@"enabled_protocols"] isKindOfClass:[NSArray class]] ? state[@"enabled_protocols"] : @[@"DLNA"];
-    for (NSString *p in protocols) {
-        BOOL enabled = [enabledProtos containsObject:p];
-        [castSub addItem:[self makeStayOpenItem:p actionKey:[NSString stringWithFormat:@"protocol:%@", p] groupKey:@"protocol" checked:enabled]];
     }
     [self normalizeStayOpenWidthsInMenu:castSub];
     [menu addItem:[self makeSubmenuItem:(isEN ? @"Cast" : @"投屏") submenu:castSub]];
 
-    // 播放：渲染器 / 窗口位置 / 窗口大小 / 硬件解码 / 窗口置顶
+    // 播放：停止播放 | 播放器列表 | 窗口位置 / 窗口大小 | 硬件解码 / 窗口置顶
     NSMenu *playerSub = [[NSMenu alloc] init];
+    [playerSub addItem:[self makeActionItem:(isEN ? @"Stop Playback" : @"停止播放") actionKey:@"action:stop" checked:NO keyEquiv:@""]];
+    [playerSub addItem:[NSMenuItem separatorItem]];
+
     NSString *activeRenderer = state[@"active_renderer"] ?: @"MPV";
     NSArray *renderers = [state[@"renderers"] isKindOfClass:[NSArray class]] ? state[@"renderers"] : @[@"MPV"];
     for (NSString *r in renderers) {
@@ -437,9 +434,10 @@ static MacastTrayDelegate *gTrayDelegate = nil;
 
     NSMenu *sizeSub = [[NSMenu alloc] init];
     NSInteger curSize = [state[@"player_size"] integerValue];
+    // Matches internal/renderer/mpv.go: 0=Small, 1=Normal, 2=Large, 3=Auto (--autofit-larger=90%), 4=Fullscreen (--fullscreen).
     NSArray *sizeLabels = isEN
-        ? @[@"Small", @"Normal", @"Large", @"Fullscreen", @"Auto"]
-        : @[@"小", @"标准", @"大", @"全屏", @"自动"];
+        ? @[@"Small", @"Normal", @"Large", @"Auto", @"Fullscreen"]
+        : @[@"小", @"标准", @"大", @"自动", @"全屏"];
     for (NSUInteger i = 0; i < sizeLabels.count; i++) {
         [sizeSub addItem:[self makeStayOpenItem:sizeLabels[i] actionKey:[NSString stringWithFormat:@"size:%lu", (unsigned long)i] groupKey:@"size" checked:(curSize == (NSInteger)i)]];
     }

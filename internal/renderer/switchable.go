@@ -51,3 +51,10 @@ func (s *SwitchableRenderer) SetAudioFile(u string) error        { return s.curr
 func (s *SwitchableRenderer) SetSubtitleFile(p, t string) error  { return s.current().SetSubtitleFile(p, t) }
 func (s *SwitchableRenderer) SetSubtitleVisible(v bool) error    { return s.current().SetSubtitleVisible(v) }
 func (s *SwitchableRenderer) ShowText(txt string, ms int) error  { return s.current().ShowText(txt, ms) }
+
+// ApplyLiveSettings forwards live setting updates to the current backend if supported.
+func (s *SwitchableRenderer) ApplyLiveSettings() {
+	if live, ok := s.current().(interface{ ApplyLiveSettings() }); ok {
+		live.ApplyLiveSettings()
+	}
+}

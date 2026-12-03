@@ -244,9 +244,7 @@ func main() {
 		if err := autostart.Sync(startLogin); err != nil {
 			logger.Debug("autostart sync skipped", "enabled", startLogin, "err", err)
 		}
-		if mpvRend, ok := initialBackend.(*renderer.MPVRenderer); ok && strings.EqualFold(rend.Name(), "MPV") {
-			mpvRend.ApplyLiveSettings()
-		}
+		rend.ApplyLiveSettings()
 
 		subCtx, cancel := context.WithCancel(ctx)
 		subCancel = cancel
