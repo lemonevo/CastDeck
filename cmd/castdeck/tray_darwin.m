@@ -348,10 +348,12 @@ static MacastTrayDelegate *gTrayDelegate = nil;
     [menu setAutoenablesItems:NO];
     [menu setDelegate:self];
 
-    // Top-level order: 关于 / 检查更新 / 设置 / 更多 / 投屏 / 播放 / 退出
+    // Top-level order: 关于 | 检查更新 / 设置 | 更多 | 投屏 / 播放 | 退出
     [menu addItem:[self makeActionItem:(isEN ? @"About CastDeck" : @"关于 CastDeck") actionKey:@"action:about" checked:NO keyEquiv:@""]];
+    [menu addItem:[NSMenuItem separatorItem]];
     [menu addItem:[self makeActionItem:(isEN ? @"Check for Updates" : @"检查更新") actionKey:@"action:check_update" checked:NO keyEquiv:@""]];
     [menu addItem:[self makeActionItem:(isEN ? @"Settings" : @"设置") actionKey:@"action:settings" checked:NO keyEquiv:@","]];
+    [menu addItem:[NSMenuItem separatorItem]];
 
     // 更多：状态栏图标 / 语言 / 开机自启 / 自动检查更新 / 打开配置目录 / 帮助
     NSMenu *moreSub = [[NSMenu alloc] init];
@@ -383,6 +385,7 @@ static MacastTrayDelegate *gTrayDelegate = nil;
     [moreSub addItem:[self makeActionItem:(isEN ? @"Help" : @"帮助") actionKey:@"action:help" checked:NO keyEquiv:@""]];
     [self normalizeStayOpenWidthsInMenu:moreSub];
     [menu addItem:[self makeSubmenuItem:(isEN ? @"More" : @"更多") submenu:moreSub]];
+    [menu addItem:[NSMenuItem separatorItem]];
 
     // 投屏：地址 / 停止播放 / 投屏协议列表
     NSMenu *castSub = [[NSMenu alloc] init];
