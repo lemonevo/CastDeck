@@ -72,7 +72,7 @@ static MacastTrayDelegate *gTrayDelegate = nil;
         return;
     }
 
-    NSString *headerTitle = state[@"header_title"] ?: @"Macast RTX (Go)";
+    NSString *headerTitle = state[@"header_title"] ?: @"CastDeck";
     NSString *addrLine = state[@"addr_line"] ?: @"";
     NSInteger iconMode = [state[@"menubar_icon"] integerValue];
     [self applyIconMode:iconMode tooltip:headerTitle];
@@ -100,15 +100,10 @@ static MacastTrayDelegate *gTrayDelegate = nil;
             [menu addItem:addrItem];
         }
     }
+
     [menu addItem:[NSMenuItem separatorItem]];
 
-    NSMenu *rendererSub = [[NSMenu alloc] init];
-    NSString *activeRenderer = state[@"active_renderer"] ?: @"MPV";
-    NSArray *renderers = [state[@"renderers"] isKindOfClass:[NSArray class]] ? state[@"renderers"] : @[@"MPV"];
-    for (NSString *r in renderers) {
-        [rendererSub addItem:[self makeActionItem:r actionKey:[NSString stringWithFormat:@"renderer:%@", r] checked:[r isEqualToString:activeRenderer] keyEquiv:@""]];
-    }
-    [menu addItem:[self makeSubmenuItem:(isEN ? @"Select Renderer" : @"选择播放器") submenu:rendererSub]];
+    [menu addItem:[self makeActionItem:(isEN ? @"Stop Playback" : @"停止播放") actionKey:@"action:stop" checked:NO keyEquiv:@""]];
 
     NSMenu *protoSub = [[NSMenu alloc] init];
     NSArray *protocols = [state[@"protocols"] isKindOfClass:[NSArray class]] ? state[@"protocols"] : @[@"DLNA"];
@@ -119,11 +114,13 @@ static MacastTrayDelegate *gTrayDelegate = nil;
     }
     [menu addItem:[self makeSubmenuItem:(isEN ? @"Protocols" : @"投屏协议") submenu:protoSub]];
 
-    [menu addItem:[NSMenuItem separatorItem]];
-
-    NSMenuItem *playerHdr = [[NSMenuItem alloc] initWithTitle:(isEN ? @"Player Settings" : @"播放器相关设置") action:nil keyEquivalent:@""];
-    [playerHdr setEnabled:NO];
-    [menu addItem:playerHdr];
+    NSMenu *playerSub = [[NSMenu alloc] init];
+    NSString *activeRenderer = state[@"active_renderer"] ?: @"MPV";
+    NSArray *renderers = [state[@"renderers"] isKindOfClass:[NSArray class]] ? state[@"renderers"] : @[@"MPV"];
+    for (NSString *r in renderers) {
+        [playerSub addItem:[self makeActionItem:r actionKey:[NSString stringWithFormat:@"renderer:%@", r] checked:[r isEqualToString:activeRenderer] keyEquiv:@""]];
+    }
+    [playerSub addItem:[NSMenuItem separatorItem]];
 
     NSMenu *posSub = [[NSMenu alloc] init];
     NSInteger curPos = [state[@"player_position"] integerValue];
@@ -133,7 +130,7 @@ static MacastTrayDelegate *gTrayDelegate = nil;
     for (NSUInteger i = 0; i < posLabels.count; i++) {
         [posSub addItem:[self makeActionItem:posLabels[i] actionKey:[NSString stringWithFormat:@"pos:%lu", (unsigned long)i] checked:(curPos == (NSInteger)i) keyEquiv:@""]];
     }
-    [menu addItem:[self makeSubmenuItem:(isEN ? @"Player Position" : @"播放器位置") submenu:posSub]];
+    [playerSub addItem:[self makeSubmenuItem:(isEN ? @"Window Position" : @"窗口位置") submenu:posSub]];
 
     NSMenu *sizeSub = [[NSMenu alloc] init];
     NSInteger curSize = [state[@"player_size"] integerValue];
@@ -143,16 +140,19 @@ static MacastTrayDelegate *gTrayDelegate = nil;
     for (NSUInteger i = 0; i < sizeLabels.count; i++) {
         [sizeSub addItem:[self makeActionItem:sizeLabels[i] actionKey:[NSString stringWithFormat:@"size:%lu", (unsigned long)i] checked:(curSize == (NSInteger)i) keyEquiv:@""]];
     }
-    [menu addItem:[self makeSubmenuItem:(isEN ? @"Player Size" : @"播放器大小") submenu:sizeSub]];
+    [playerSub addItem:[self makeSubmenuItem:(isEN ? @"Window Size" : @"窗口大小") submenu:sizeSub]];
 
     BOOL hw = [state[@"player_hw"] boolValue];
     BOOL ontop = [state[@"player_ontop"] boolValue];
-    [menu addItem:[self makeActionItem:(isEN ? @"Hardware Decoding" : @"硬件解码") actionKey:@"toggle:hw" checked:hw keyEquiv:@""]];
-    [menu addItem:[self makeActionItem:(isEN ? @"Always on Top" : @"播放器窗口置顶") actionKey:@"toggle:ontop" checked:ontop keyEquiv:@""]];
-    [menu addItem:[self makeActionItem:(isEN ? @"Stop Playback" : @"停止播放") actionKey:@"action:stop" checked:NO keyEquiv:@""]];
+    [playerSub addItem:[self makeActionItem:(isEN ? @"Hardware Decoding" : @"硬件解码") actionKey:@"toggle:hw" checked:hw keyEquiv:@""]];
+    [playerSub addItem:[self makeActionItem:(isEN ? @"Always on Top" : @"窗口置顶") actionKey:@"toggle:ontop" checked:ontop keyEquiv:@""]];
+    [menu addItem:[self makeSubmenuItem:(isEN ? @"Player" : @"播放器") submenu:playerSub]];
 
     [menu addItem:[NSMenuItem separatorItem]];
 
+    [menu addItem:[self makeActionItem:(isEN ? @"Settings & Plugins…" : @"设置与插件…") actionKey:@"action:settings" checked:NO keyEquiv:@","]];
+
+    NSMenu *moreSub = [[NSMenu alloc] init];
     NSMenu *iconSub = [[NSMenu alloc] init];
     NSArray *iconLabels = isEN
         ? @[@"Auto (Template)", @"Color Icon", @"Monochrome"]
@@ -160,29 +160,27 @@ static MacastTrayDelegate *gTrayDelegate = nil;
     for (NSUInteger i = 0; i < iconLabels.count; i++) {
         [iconSub addItem:[self makeActionItem:iconLabels[i] actionKey:[NSString stringWithFormat:@"icon:%lu", (unsigned long)i] checked:(iconMode == (NSInteger)i) keyEquiv:@""]];
     }
-    [menu addItem:[self makeSubmenuItem:(isEN ? @"Menubar Icon" : @"状态栏图标") submenu:iconSub]];
+    [moreSub addItem:[self makeSubmenuItem:(isEN ? @"Menubar Icon" : @"状态栏图标") submenu:iconSub]];
 
     NSMenu *langSub = [[NSMenu alloc] init];
     NSString *curLang = state[@"language"] ?: @"auto";
     [langSub addItem:[self makeActionItem:(isEN ? @"Auto" : @"自动") actionKey:@"lang:auto" checked:[curLang isEqualToString:@"auto"] keyEquiv:@""]];
     [langSub addItem:[self makeActionItem:@"简体中文" actionKey:@"lang:zh_CN" checked:[curLang isEqualToString:@"zh_CN"] keyEquiv:@""]];
     [langSub addItem:[self makeActionItem:@"English" actionKey:@"lang:en_US" checked:[curLang isEqualToString:@"en_US"] keyEquiv:@""]];
-    [menu addItem:[self makeSubmenuItem:(isEN ? @"Language" : @"语言") submenu:langSub]];
+    [moreSub addItem:[self makeSubmenuItem:(isEN ? @"Language" : @"语言") submenu:langSub]];
 
     BOOL startAtLogin = [state[@"start_at_login"] boolValue];
     BOOL checkUpdate = [state[@"check_update"] boolValue];
-    [menu addItem:[self makeActionItem:(isEN ? @"Start at Login" : @"开机自启") actionKey:@"toggle:autostart" checked:startAtLogin keyEquiv:@""]];
-    [menu addItem:[self makeActionItem:(isEN ? @"Check Updates Automatically" : @"自动检查更新") actionKey:@"toggle:update" checked:checkUpdate keyEquiv:@""]];
-    [menu addItem:[self makeActionItem:(isEN ? @"Open Config Directory" : @"打开配置目录") actionKey:@"action:open_config" checked:NO keyEquiv:@""]];
-    [menu addItem:[self makeActionItem:(isEN ? @"Advanced Settings" : @"高级设置") actionKey:@"action:settings" checked:NO keyEquiv:@","]];
+    [moreSub addItem:[self makeActionItem:(isEN ? @"Start at Login" : @"开机自启") actionKey:@"toggle:autostart" checked:startAtLogin keyEquiv:@""]];
+    [moreSub addItem:[self makeActionItem:(isEN ? @"Check Updates Automatically" : @"自动检查更新") actionKey:@"toggle:update" checked:checkUpdate keyEquiv:@""]];
+    [moreSub addItem:[NSMenuItem separatorItem]];
+    [moreSub addItem:[self makeActionItem:(isEN ? @"Open Config Directory" : @"打开配置目录") actionKey:@"action:open_config" checked:NO keyEquiv:@""]];
+    [moreSub addItem:[self makeActionItem:(isEN ? @"Check for Updates" : @"检查更新") actionKey:@"action:check_update" checked:NO keyEquiv:@""]];
+    [moreSub addItem:[self makeActionItem:(isEN ? @"Help" : @"帮助") actionKey:@"action:help" checked:NO keyEquiv:@""]];
+    [menu addItem:[self makeSubmenuItem:(isEN ? @"More" : @"更多") submenu:moreSub]];
 
     [menu addItem:[NSMenuItem separatorItem]];
-
-    [menu addItem:[self makeActionItem:(isEN ? @"Check for Updates" : @"检查更新") actionKey:@"action:check_update" checked:NO keyEquiv:@""]];
-    [menu addItem:[self makeActionItem:(isEN ? @"Help" : @"帮助") actionKey:@"action:help" checked:NO keyEquiv:@""]];
-
-    [menu addItem:[NSMenuItem separatorItem]];
-    [menu addItem:[self makeActionItem:(isEN ? @"Quit Macast" : @"退出 Macast") actionKey:@"action:quit" checked:NO keyEquiv:@"q"]];
+    [menu addItem:[self makeActionItem:(isEN ? @"Quit CastDeck" : @"退出 CastDeck") actionKey:@"action:quit" checked:NO keyEquiv:@"q"]];
 
     self.statusItem.menu = menu;
 }
