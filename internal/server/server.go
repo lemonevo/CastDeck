@@ -278,26 +278,29 @@ func (s *Server) handleLocalSettingsPost(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	if r.Form.Has("toggle-extra-protocol") {
+	if r.Form.Has("toggle-protocol") || r.Form.Has("toggle-extra-protocol") {
+		raw := r.FormValue("toggle-protocol")
+		if raw == "" {
+			raw = r.FormValue("toggle-extra-protocol")
+		}
 		var req struct {
 			Title   string `json:"title"`
 			Enabled *bool  `json:"enabled"`
 		}
-		if err := json.Unmarshal([]byte(r.FormValue("toggle-extra-protocol")), &req); err != nil || strings.TrimSpace(req.Title) == "" {
+		if err := json.Unmarshal([]byte(raw), &req); err != nil || strings.TrimSpace(req.Title) == "" {
 			writeJSON(w, http.StatusOK, map[string]any{"code": 1, "message": "Invalid protocol payload"})
 			return
 		}
 		title := strings.TrimSpace(req.Title)
 		s.mu.Lock()
-		exists := slices.Contains(s.cfg.ExtraProtocols, title)
-		enable := !exists
+		enable := !s.cfg.IsProtocolEnabled(title)
 		if req.Enabled != nil {
 			enable = *req.Enabled
 		}
-		if enable && !exists {
-			s.cfg.ExtraProtocols = append(s.cfg.ExtraProtocols, title)
-		} else if !enable && exists {
-			s.cfg.ExtraProtocols = slices.DeleteFunc(s.cfg.ExtraProtocols, func(x string) bool { return x == title })
+		if !s.cfg.SetProtocolEnabled(title, enable) {
+			s.mu.Unlock()
+			writeJSON(w, http.StatusOK, map[string]any{"code": 1, "message": "At least one protocol must remain enabled"})
+			return
 		}
 		cfgCopy := *s.cfg
 		cfgPath := s.cfgPath
@@ -306,7 +309,13 @@ func (s *Server) handleLocalSettingsPost(w http.ResponseWriter, r *http.Request)
 			_ = config.Save(cfgPath, &cfgCopy)
 		}
 		s.notifySettingsChanged()
-		writeJSON(w, http.StatusOK, map[string]any{"code": 0, "message": "success", "extra_protocols": cfgCopy.ExtraProtocols})
+		writeJSON(w, http.StatusOK, map[string]any{
+			"code":              0,
+			"message":           "success",
+			"active_protocol":   cfgCopy.MacastProtocol,
+			"extra_protocols":   cfgCopy.ExtraProtocols,
+			"enabled_protocols": cfgCopy.EnabledProtocols(),
+		})
 		return
 	}
 
@@ -518,9 +527,10 @@ func (s *Server) handleAPI(w http.ResponseWriter, r *http.Request) {
 			"version":         Version,
 			"language":        s.cfg.Language,
 			"locale":          resolveServerLocale(s.cfg.Language),
-			"active_renderer": s.cfg.MacastRenderer,
-			"active_protocol": s.cfg.MacastProtocol,
-			"extra_protocols": s.cfg.ExtraProtocols,
+			"active_renderer":   s.cfg.MacastRenderer,
+			"active_protocol":   s.cfg.MacastProtocol,
+			"extra_protocols":   s.cfg.ExtraProtocols,
+			"enabled_protocols": s.cfg.EnabledProtocols(),
 			"plugin_repo_url": pm.CatalogURL(),
 			"plugins_dir":     pm.PluginsDir(),
 			"remote_enabled":  s.cfg.RemoteControl == 1,

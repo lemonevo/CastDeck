@@ -111,21 +111,13 @@ static MacastTrayDelegate *gTrayDelegate = nil;
     [menu addItem:[self makeSubmenuItem:(isEN ? @"Select Renderer" : @"选择播放器") submenu:rendererSub]];
 
     NSMenu *protoSub = [[NSMenu alloc] init];
-    NSString *activeProtocol = state[@"active_protocol"] ?: @"DLNA";
     NSArray *protocols = [state[@"protocols"] isKindOfClass:[NSArray class]] ? state[@"protocols"] : @[@"DLNA"];
+    NSArray *enabledProtos = [state[@"enabled_protocols"] isKindOfClass:[NSArray class]] ? state[@"enabled_protocols"] : @[@"DLNA"];
     for (NSString *p in protocols) {
-        [protoSub addItem:[self makeActionItem:p actionKey:[NSString stringWithFormat:@"protocol:%@", p] checked:[p isEqualToString:activeProtocol] keyEquiv:@""]];
+        BOOL enabled = [enabledProtos containsObject:p];
+        [protoSub addItem:[self makeActionItem:p actionKey:[NSString stringWithFormat:@"protocol:%@", p] checked:enabled keyEquiv:@""]];
     }
-    [menu addItem:[self makeSubmenuItem:(isEN ? @"Select Protocol" : @"选择协议") submenu:protoSub]];
-
-    NSMenu *extraSub = [[NSMenu alloc] init];
-    NSArray *parallelProtos = [state[@"parallel_protocols"] isKindOfClass:[NSArray class]] ? state[@"parallel_protocols"] : @[];
-    NSArray *extraProtos = [state[@"extra_protocols"] isKindOfClass:[NSArray class]] ? state[@"extra_protocols"] : @[];
-    for (NSString *p in parallelProtos) {
-        BOOL enabled = [extraProtos containsObject:p];
-        [extraSub addItem:[self makeActionItem:p actionKey:[NSString stringWithFormat:@"extra:%@", p] checked:enabled keyEquiv:@""]];
-    }
-    [menu addItem:[self makeSubmenuItem:(isEN ? @"Parallel Protocols" : @"并行协议") submenu:extraSub]];
+    [menu addItem:[self makeSubmenuItem:(isEN ? @"Protocols" : @"投屏协议") submenu:protoSub]];
 
     [menu addItem:[NSMenuItem separatorItem]];
 

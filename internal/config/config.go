@@ -304,3 +304,72 @@ func generateSixDigitPIN() string {
 	}
 	return fmt.Sprintf("%06d", n.Int64())
 }
+
+// EnabledProtocols returns the deduplicated list of currently enabled casting protocols.
+func (s *Settings) EnabledProtocols() []string {
+	var out []string
+	if p := strings.TrimSpace(s.MacastProtocol); p != "" {
+		out = append(out, p)
+	}
+	for _, extra := range s.ExtraProtocols {
+		p := strings.TrimSpace(extra)
+		if p != "" && !slices.Contains(out, p) {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// IsProtocolEnabled reports whether a protocol title is currently enabled.
+func (s *Settings) IsProtocolEnabled(title string) bool {
+	target := strings.TrimSpace(title)
+	if target == "" {
+		return false
+	}
+	for _, p := range s.EnabledProtocols() {
+		if strings.EqualFold(p, target) {
+			return true
+		}
+	}
+	return false
+}
+
+// SetProtocolEnabled toggles a protocol in the unified multi-select protocol set.
+// Returns false if disabling would leave zero active protocols.
+func (s *Settings) SetProtocolEnabled(title string, enable bool) bool {
+	target := strings.TrimSpace(title)
+	if target == "" {
+		return false
+	}
+	if enable {
+		if s.IsProtocolEnabled(target) {
+			return true
+		}
+		if strings.TrimSpace(s.MacastProtocol) == "" {
+			s.MacastProtocol = target
+		} else {
+			s.ExtraProtocols = append(s.ExtraProtocols, target)
+		}
+		return true
+	}
+
+	enabled := s.EnabledProtocols()
+	if !s.IsProtocolEnabled(target) {
+		return true
+	}
+	if len(enabled) <= 1 {
+		return false
+	}
+	s.ExtraProtocols = slices.DeleteFunc(s.ExtraProtocols, func(x string) bool {
+		return strings.EqualFold(strings.TrimSpace(x), target)
+	})
+	if strings.EqualFold(strings.TrimSpace(s.MacastProtocol), target) {
+		if len(s.ExtraProtocols) > 0 {
+			s.MacastProtocol = s.ExtraProtocols[0]
+			s.ExtraProtocols = s.ExtraProtocols[1:]
+		} else {
+			s.MacastProtocol = "DLNA"
+		}
+	}
+	return true
+}

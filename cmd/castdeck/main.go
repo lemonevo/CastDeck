@@ -36,12 +36,10 @@ type trayMenuState struct {
 	AddrList          []string `json:"addr_list"`
 	Language          string   `json:"language"`
 	IsEN              bool     `json:"is_en"`
-	ActiveRenderer    string   `json:"active_renderer"`
-	Renderers         []string `json:"renderers"`
-	ActiveProtocol    string   `json:"active_protocol"`
-	Protocols         []string `json:"protocols"`
-	ExtraProtocols    []string `json:"extra_protocols"`
-	ParallelProtocols []string `json:"parallel_protocols"`
+	ActiveRenderer   string   `json:"active_renderer"`
+	Renderers        []string `json:"renderers"`
+	Protocols        []string `json:"protocols"`
+	EnabledProtocols []string `json:"enabled_protocols"`
 	PlayerPosition    int      `json:"player_position"`
 	PlayerSize        int      `json:"player_size"`
 	PlayerHW          bool     `json:"player_hw"`
@@ -53,15 +51,21 @@ type trayMenuState struct {
 	CheckUpdate       bool     `json:"check_update"`
 }
 
+func shouldEnableDLNA(cfg *config.Settings) bool {
+	for _, p := range cfg.EnabledProtocols() {
+		if strings.EqualFold(p, "DLNA") || strings.Contains(strings.ToLower(p), "dlna") {
+			return true
+		}
+	}
+	return false
+}
+
 func shouldEnableAirPlay(cfg *config.Settings, flagEnabled bool) bool {
 	if flagEnabled {
 		return true
 	}
-	if strings.Contains(strings.ToLower(cfg.MacastProtocol), "airplay") {
-		return true
-	}
-	for _, extra := range cfg.ExtraProtocols {
-		if strings.Contains(strings.ToLower(extra), "airplay") {
+	for _, p := range cfg.EnabledProtocols() {
+		if strings.Contains(strings.ToLower(p), "airplay") {
 			return true
 		}
 	}
@@ -72,13 +76,9 @@ func shouldEnableNVA(cfg *config.Settings, flagEnabled bool) bool {
 	if flagEnabled {
 		return true
 	}
-	lower := strings.ToLower(cfg.MacastProtocol)
-	if strings.Contains(lower, "bilibili") || strings.Contains(lower, "nva") || strings.Contains(cfg.MacastProtocol, "哔哩哔哩") {
-		return true
-	}
-	for _, extra := range cfg.ExtraProtocols {
-		el := strings.ToLower(extra)
-		if strings.Contains(el, "bilibili") || strings.Contains(el, "nva") || strings.Contains(extra, "哔哩哔哩") {
+	for _, p := range cfg.EnabledProtocols() {
+		l := strings.ToLower(p)
+		if strings.Contains(l, "bilibili") || strings.Contains(l, "nva") || strings.Contains(p, "哔哩哔哩") {
 			return true
 		}
 	}
@@ -220,6 +220,7 @@ func main() {
 		}
 
 		cfgMu.Lock()
+		enableDLNA := shouldEnableDLNA(cfg)
 		enableAirPlay := shouldEnableAirPlay(cfg, *flagAirPlay)
 		enableNVA := shouldEnableNVA(cfg, *flagNVA)
 		startLogin := cfg.StartAtLogin != 0
@@ -263,20 +264,22 @@ func main() {
 			_ = nvaProxy.Stop()
 		}
 
-		subWG.Add(1)
-		go func() {
-			defer subWG.Done()
-			announcer := ssdp.NewAnnouncer(
-				usn,
-				fmt.Sprintf("CastDeck/%s UPnP/1.0", server.Version),
-				port,
-				blocked,
-				logger,
-			)
-			if err := announcer.Start(subCtx); err != nil {
-				logger.Warn("ssdp announcer stopped with error", "err", err)
-			}
-		}()
+		if enableDLNA {
+			subWG.Add(1)
+			go func() {
+				defer subWG.Done()
+				announcer := ssdp.NewAnnouncer(
+					usn,
+					fmt.Sprintf("CastDeck/%s UPnP/1.0", server.Version),
+					port,
+					blocked,
+					logger,
+				)
+				if err := announcer.Start(subCtx); err != nil {
+					logger.Warn("ssdp announcer stopped with error", "err", err)
+				}
+			}()
+		}
 
 		if enableAirPlay {
 			if _, binPath := pm.FindInstalled("airplay"); binPath != "" {
@@ -378,29 +381,23 @@ func main() {
 		}
 		trayRenderers := []string{"MPV"}
 		trayProtocols := []string{"DLNA"}
-		var trayParallel []string
 		for _, mf := range pm.ListInstalled() {
 			if mf.Type == "renderer" {
 				trayRenderers = append(trayRenderers, mf.Title)
 			} else if mf.Type == "protocol" {
 				trayProtocols = append(trayProtocols, mf.Title)
-				if mf.SupportsParallel {
-					trayParallel = append(trayParallel, mf.Title)
-				}
 			}
 		}
 		return trayMenuState{
-			HeaderTitle:       fmt.Sprintf("%s v%s", cfg.DLNAFriendlyName, server.Version),
-			AddrLine:          addrLine,
-			AddrList:          addrList,
-			Language:          cfg.Language,
-			IsEN:              cfg.Language == "en_US",
-			ActiveRenderer:    cfg.MacastRenderer,
-			Renderers:         trayRenderers,
-			ActiveProtocol:    cfg.MacastProtocol,
-			Protocols:         trayProtocols,
-			ExtraProtocols:    slices.Clone(cfg.ExtraProtocols),
-			ParallelProtocols: trayParallel,
+			HeaderTitle:      fmt.Sprintf("%s v%s", cfg.DLNAFriendlyName, server.Version),
+			AddrLine:         addrLine,
+			AddrList:         addrList,
+			Language:         cfg.Language,
+			IsEN:             cfg.Language == "en_US",
+			ActiveRenderer:   cfg.MacastRenderer,
+			Renderers:        trayRenderers,
+			Protocols:        trayProtocols,
+			EnabledProtocols: cfg.EnabledProtocols(),
 			PlayerPosition:    cfg.PlayerPosition,
 			PlayerSize:        cfg.PlayerSize,
 			PlayerHW:          cfg.PlayerHW != 0,
@@ -476,13 +473,9 @@ func main() {
 		switch kind {
 		case "renderer":
 			cfg.MacastRenderer = val
-		case "protocol":
-			cfg.MacastProtocol = val
-		case "extra":
-			if slices.Contains(cfg.ExtraProtocols, val) {
-				cfg.ExtraProtocols = slices.DeleteFunc(cfg.ExtraProtocols, func(x string) bool { return x == val })
-			} else {
-				cfg.ExtraProtocols = append(cfg.ExtraProtocols, val)
+		case "protocol", "extra":
+			if !cfg.SetProtocolEnabled(val, !cfg.IsProtocolEnabled(val)) {
+				changed = false
 			}
 		case "pos":
 			if n, err := strconv.Atoi(val); err == nil && n >= 0 && n <= 4 {

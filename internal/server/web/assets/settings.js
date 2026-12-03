@@ -61,9 +61,9 @@ const I18N = {
         fieldAirplayRes: "自定义分辨率（如 1920x1080@60）",
         fieldAirplaySink: "视频渲染输出（如 osxvideosink）",
         fieldAirplayPath: "自定义 uxplay 路径（留空自动查找）",
-        parallelOn: "并行运行中",
-        parallelEnable: "开启并行",
-        parallelDisable: "关闭并行",
+        protocolOn: "已启用",
+        protocolEnable: "开启",
+        protocolDisable: "关闭",
         expertJson: "专家模式：直接编辑 castdeck_setting.json",
         formatJson: "格式化",
         reloadSettings: "重新读取",
@@ -164,9 +164,9 @@ const I18N = {
         fieldAirplayRes: "Custom Resolution (e.g. 1920x1080@60)",
         fieldAirplaySink: "Video Sink (e.g. osxvideosink)",
         fieldAirplayPath: "Custom uxplay Path (auto-detected if empty)",
-        parallelOn: "Parallel Active",
-        parallelEnable: "Run Parallel",
-        parallelDisable: "Stop Parallel",
+        protocolOn: "Enabled",
+        protocolEnable: "Enable",
+        protocolDisable: "Disable",
         expertJson: "Expert Mode: Edit castdeck_setting.json directly",
         formatJson: "Format",
         reloadSettings: "Reload",
@@ -221,6 +221,7 @@ const state = {
     activeRenderer: "",
     activeProtocol: "",
     extraProtocols: [],
+    enabledProtocols: [],
     remoteEnabled: false,
     remotePin: "",
     remoteUrls: [],
@@ -489,15 +490,18 @@ const removePlugin = async (id, title, button) => {
     await Promise.all([loadComponents(), loadStore()]);
 };
 
+const isProtocolEnabled = (title, idName) => state.enabledProtocols.some((p) => p === title || p === idName);
+
 const buildComponentCard = (component, installed) => {
     const titleText = component.title || component.renderer || component.protocol || "Component";
     const idName = component.id || component.renderer || component.protocol || titleText;
     const type = component.type === "protocol" ? "protocol" : "renderer";
-    const active = installed && isComponentActive(type, titleText, idName);
-    const isParallel = installed && state.extraProtocols.includes(titleText);
+    const isProto = type === "protocol";
+    const protoEnabled = installed && isProto && isProtocolEnabled(titleText, idName);
+    const active = installed && (isProto ? protoEnabled : isComponentActive(type, titleText, idName));
 
     const card = document.createElement("article");
-    card.className = `component-card${active || isParallel ? " is-active" : ""}`;
+    card.className = `component-card${active ? " is-active" : ""}`;
 
     const head = document.createElement("div");
     head.className = "card-head";
@@ -505,15 +509,15 @@ const buildComponentCard = (component, installed) => {
     title.textContent = titleText;
     const badges = document.createElement("div");
     badges.className = "card-badges";
-    if (isParallel && !active) {
+    if (protoEnabled) {
         const pPill = document.createElement("span");
         pPill.className = "active-pill";
-        pPill.textContent = t("parallelOn");
+        pPill.textContent = t("protocolOn");
         badges.append(pPill);
     }
     const badge = document.createElement("span");
     badge.className = "type-pill";
-    badge.textContent = type === "protocol" ? "Protocol" : "Renderer";
+    badge.textContent = isProto ? "Protocol" : "Renderer";
     badges.append(badge);
     head.append(title, badges);
 
@@ -545,15 +549,26 @@ const buildComponentCard = (component, installed) => {
             installBtn.addEventListener("click", () => installPlugin(idName, titleText, installBtn));
         }
         actionsBox.append(installBtn);
-    } else {
-        if (component.supports_parallel && !active) {
-            const pBtn = document.createElement("button");
-            pBtn.type = "button";
-            pBtn.className = isParallel ? "secondary" : "ghost";
-            pBtn.textContent = isParallel ? t("parallelDisable") : t("parallelEnable");
-            pBtn.addEventListener("click", () => toggleExtraProtocol(titleText, !isParallel, pBtn));
-            actionsBox.append(pBtn);
+    } else if (isProto) {
+        const toggleBtn = document.createElement("button");
+        toggleBtn.type = "button";
+        toggleBtn.className = protoEnabled ? "ghost" : "secondary";
+        toggleBtn.textContent = protoEnabled ? t("protocolDisable") : t("protocolEnable");
+        if (protoEnabled && state.enabledProtocols.length <= 1) {
+            toggleBtn.disabled = true;
+        } else {
+            toggleBtn.addEventListener("click", () => toggleProtocol(titleText, !protoEnabled, toggleBtn));
         }
+        actionsBox.append(toggleBtn);
+        if (!component.builtin) {
+            const rmBtn = document.createElement("button");
+            rmBtn.type = "button";
+            rmBtn.className = "ghost";
+            rmBtn.textContent = t("removePlugin");
+            rmBtn.addEventListener("click", () => removePlugin(idName, titleText, rmBtn));
+            actionsBox.append(rmBtn);
+        }
+    } else {
         if (active) {
             const activePill = document.createElement("span");
             activePill.className = "active-pill";
@@ -616,13 +631,13 @@ const renderComponents = () => {
     renderStore();
 };
 
-const toggleExtraProtocol = async (title, enabled, button) => {
+const toggleProtocol = async (title, enabled, button) => {
     if (button) {
         button.disabled = true;
     }
     try {
         const body = new URLSearchParams({
-            "toggle-extra-protocol": JSON.stringify({ title, enabled }),
+            "toggle-protocol": JSON.stringify({ title, enabled }),
         });
         const response = await fetch("/", {
             method: "POST",
@@ -635,8 +650,10 @@ const toggleExtraProtocol = async (title, enabled, button) => {
         });
         if (response.ok) {
             const result = await response.json();
-            if (result.code === 0 && Array.isArray(result.extra_protocols)) {
-                state.extraProtocols = result.extra_protocols;
+            if (result.code === 0 && Array.isArray(result.enabled_protocols)) {
+                state.enabledProtocols = result.enabled_protocols;
+                state.activeProtocol = result.active_protocol || state.activeProtocol;
+                state.extraProtocols = Array.isArray(result.extra_protocols) ? result.extra_protocols : [];
                 renderComponents();
                 return;
             }
@@ -681,6 +698,9 @@ const loadComponents = async () => {
         state.activeRenderer = data.active_renderer || "";
         state.activeProtocol = data.active_protocol || "";
         state.extraProtocols = Array.isArray(data.extra_protocols) ? data.extra_protocols : [];
+        state.enabledProtocols = Array.isArray(data.enabled_protocols)
+            ? data.enabled_protocols
+            : [state.activeProtocol, ...state.extraProtocols].filter(Boolean);
         state.remoteEnabled = Boolean(data.remote_enabled);
         state.remotePin = data.remote_pin || "";
         state.remoteUrls = Array.isArray(data.remote_urls) ? data.remote_urls : [];
