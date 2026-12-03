@@ -30,7 +30,7 @@ import (
 )
 
 const (
-	Version             = "0.0.1"
+	Version             = "0.0.2"
 	maxJSONPayloadBytes = 64 * 1024
 	maxLogReadBytes     = 256 * 1024
 	remoteHeaderPin     = "X-Macast-Remote-Pin"

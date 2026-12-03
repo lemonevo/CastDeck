@@ -110,6 +110,40 @@ func (r *IINARenderer) StopPlayback() error {
 	return nil
 }
 
+// BuildIINAArgs builds the iina-cli command-line arguments.
+// --no-stdin is required when iina-cli is spawned as a subprocess whose stdin is
+// /dev/null or a pipe; otherwise iina-cli tries to read media from stdin and
+// fails with "Cannot open file or stream!".
+func BuildIINAArgs(ipcPath string, startSec int, mediaURL string) []string {
+	args := []string{
+		"--no-stdin",
+		"--keep-running",
+		"--mpv-input-ipc-server=" + ipcPath,
+	}
+	if startSec > 0 {
+		args = append(args, fmt.Sprintf("--mpv-start=%d", startSec))
+	}
+	args = append(args, "--", mediaURL)
+	return args
+}
+
+func (r *IINARenderer) SetMediaTitle(title string) error {
+	if strings.TrimSpace(title) == "" {
+		return nil
+	}
+	r.deferOnFileLoaded("title", func() {
+		_ = r.sendCommand([]any{"set_property", "title", title})
+	})
+	return nil
+}
+
+func (r *IINARenderer) SetSpeed(speed float64) error {
+	r.deferOnFileLoaded("speed", func() {
+		_ = r.sendCommand([]any{"set_property", "speed", speed})
+	})
+	return nil
+}
+
 func (r *IINARenderer) SetMediaURL(mediaURL string, start string) error {
 	startSec := parseStartSeconds(start)
 	r.iinaMu.Lock()
@@ -119,11 +153,15 @@ func (r *IINARenderer) SetMediaURL(mediaURL string, start string) error {
 
 	if alreadyStarted {
 		r.mu.Lock()
-		procAlive := r.proc != nil && r.proc.ProcessState == nil
-		r.fileLoaded = false
+		procAlive := r.proc != nil && r.proc.ProcessState == nil && r.conn != nil
 		r.mu.Unlock()
 		if procAlive {
-			return r.sendCommand([]any{"loadfile", mediaURL, "replace", "-1", fmt.Sprintf("start=%d", startSec)})
+			r.mu.Lock()
+			r.fileLoaded = false
+			r.mu.Unlock()
+			if err := r.sendCommand([]any{"loadfile", mediaURL, "replace", "-1", fmt.Sprintf("start=%d", startSec)}); err == nil {
+				return nil
+			}
 		}
 	}
 
@@ -139,12 +177,7 @@ func (r *IINARenderer) SetMediaURL(mediaURL string, start string) error {
 	ipcCtx, cancel := context.WithCancel(parentCtx)
 	cleanupMPVIPCPath(r.ipcPath)
 
-	args := []string{
-		"--keep-running",
-		"--mpv-input-ipc-server=" + r.ipcPath,
-		fmt.Sprintf("--mpv-start=%d", startSec),
-		mediaURL,
-	}
+	args := BuildIINAArgs(r.ipcPath, startSec, mediaURL)
 	cmd := exec.CommandContext(ipcCtx, bin, args...)
 	if err := cmd.Start(); err != nil {
 		cancel()

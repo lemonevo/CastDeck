@@ -812,66 +812,90 @@ pre {
     color: var(--danger);
 }
 
-.steps {
+.help-steps {
     margin: 0;
     padding: 0;
     list-style: none;
-    counter-reset: step;
     display: grid;
-    gap: 0.7rem;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0.85rem;
 }
 
-.steps li {
-    position: relative;
-    padding: 0.85rem 1rem 0.85rem 3rem;
+.help-step-card {
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+    padding: 1.05rem;
     border: 1px solid var(--line);
     border-radius: var(--radius-md);
     background: var(--surface-subtle);
-    color: var(--text);
-    font-size: 0.88rem;
-    line-height: 1.65;
 }
 
-.steps li::before {
-    counter-increment: step;
-    content: counter(step);
-    position: absolute;
-    left: 0.95rem;
-    top: 0.85rem;
-    width: 1.45rem;
-    height: 1.45rem;
-    border-radius: 50%;
-    display: grid;
-    place-items: center;
+.help-step-num {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: fit-content;
+    padding: 0.14rem 0.5rem;
+    border-radius: 999px;
     color: var(--accent);
     background: var(--accent-soft);
-    font-size: 0.78rem;
+    font-family: "SF Mono", ui-monospace, "Cascadia Code", Consolas, monospace;
+    font-size: 0.74rem;
     font-weight: 700;
+    letter-spacing: 0.02em;
 }
 
-.notice {
-    margin: 1.25rem 0;
-    padding: 1rem 1.15rem;
-    border: 1px solid var(--accent-border);
-    border-left: 3px solid var(--accent);
-    border-radius: var(--radius-md);
-    background: var(--accent-soft);
+.help-step-card h3,
+.help-tip-card h3 {
+    margin: 0.1rem 0 0;
+    font-size: 0.94rem;
+    font-weight: 650;
+    color: var(--text);
 }
 
-.notice strong {
-    font-size: 0.9rem;
-}
-
-.notice p {
-    margin: 0.35rem 0 0;
+.help-step-card p,
+.help-tip-card p {
+    margin: 0;
     color: var(--muted);
-    font-size: 0.85rem;
+    font-size: 0.83rem;
+    line-height: 1.6;
+}
+
+.help-tips {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.85rem;
+    margin-top: 0.9rem;
+}
+
+.help-tip-card {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    padding: 0.95rem 1.05rem;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-md);
+    background: var(--surface);
+}
+
+.help-details {
+    margin-top: 0.9rem;
+}
+
+.help-details-text {
+    margin: 0;
+    color: var(--muted);
+    font-size: 0.83rem;
+    line-height: 1.65;
 }
 
 .help-footer {
     margin: 1rem 0 0;
+    padding-top: 0.85rem;
+    border-top: 1px solid var(--line);
     color: var(--muted);
-    font-size: 0.86rem;
+    font-size: 0.84rem;
 }
 
 .empty-state {
@@ -917,7 +941,9 @@ footer {
     .component-list,
     .form-grid,
     .toggle-grid,
-    .interface-list {
+    .interface-list,
+    .help-steps,
+    .help-tips {
         grid-template-columns: 1fr;
     }
 

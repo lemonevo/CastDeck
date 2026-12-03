@@ -82,10 +82,6 @@ static MacastTrayDelegate *gTrayDelegate = nil;
     NSMenu *menu = [[NSMenu alloc] init];
     [menu setAutoenablesItems:NO];
 
-    NSMenuItem *hdr = [[NSMenuItem alloc] initWithTitle:headerTitle action:nil keyEquivalent:@""];
-    [hdr setEnabled:NO];
-    [menu addItem:hdr];
-
     if (addrLine.length > 0) {
         NSArray *addrList = [state[@"addr_list"] isKindOfClass:[NSArray class]] ? state[@"addr_list"] : @[];
         if (addrList.count > 1) {
@@ -99,9 +95,8 @@ static MacastTrayDelegate *gTrayDelegate = nil;
             [addrItem setEnabled:NO];
             [menu addItem:addrItem];
         }
+        [menu addItem:[NSMenuItem separatorItem]];
     }
-
-    [menu addItem:[NSMenuItem separatorItem]];
 
     [menu addItem:[self makeActionItem:(isEN ? @"Stop Playback" : @"停止播放") actionKey:@"action:stop" checked:NO keyEquiv:@""]];
 

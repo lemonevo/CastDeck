@@ -223,20 +223,44 @@
             <div class="section-heading">
                 <div>
                     <h2 data-i18n="helpTitle">使用说明</h2>
-                    <p class="section-desc" data-i18n="helpDesc">快速上手局域网投屏与扩展功能</p>
+                    <p class="section-desc" data-i18n="helpDesc">三步完成局域网投屏，按需开启弹幕、AirPlay 与网页遥控</p>
                 </div>
             </div>
-            <ol class="steps">
-                <li data-i18n="step1">保持手机、平板与电脑处于同一局域网，并允许 CastDeck 通过系统防火墙（UDP 1900）。</li>
-                <li data-i18n="step2">启动后在系统托盘或顶部菜单栏找到 CastDeck。</li>
-                <li><span data-i18n="step3Prefix">在支持 DLNA 的视频 App 中点击投屏，选择名称包含 </span><code>CastDeck</code><span data-i18n="step3Suffix"> 的设备。</span></li>
-                <li data-i18n="step4">如需 B 站弹幕投屏或 Apple AirPlay 镜像，可在「概览与组件」或顶部菜单栏直接开启并行/切换。</li>
-                <li data-i18n="step5">在受支持的 Windows RTX 显卡上，程序会自动配置 VSR 与 HDR，也可在托盘菜单分别开关。</li>
+
+            <ol class="help-steps">
+                <li class="help-step-card">
+                    <span class="help-step-num" aria-hidden="true">01</span>
+                    <h3 data-i18n="helpStep1Title">连接同一局域网</h3>
+                    <p><span data-i18n="helpStep1Prefix">手机、平板与电脑处于同一 Wi-Fi，并放行防火墙 </span><code>UDP 1900</code><span data-i18n="helpStep1Suffix">。</span></p>
+                </li>
+                <li class="help-step-card">
+                    <span class="help-step-num" aria-hidden="true">02</span>
+                    <h3 data-i18n="helpStep2Title">选择设备投屏</h3>
+                    <p><span data-i18n="helpStep2Prefix">在视频 App 点击投屏，选择名称含 </span><code>CastDeck</code><span data-i18n="helpStep2Suffix"> 的设备即可播放。</span></p>
+                </li>
+                <li class="help-step-card">
+                    <span class="help-step-num" aria-hidden="true">03</span>
+                    <h3 data-i18n="helpStep3Title">按需扩展功能</h3>
+                    <p data-i18n="helpStep3Desc">在「概览与组件」或顶部菜单栏开启 B 站弹幕、AirPlay 或切换播放器。</p>
+                </li>
             </ol>
-            <div class="notice">
-                <strong data-i18n="hdrTitle">Windows RTX Video HDR 前置条件</strong>
-                <p data-i18n="hdrDesc">需要受支持的 NVIDIA RTX 显卡、支持 HDR 的显示器、较新的 NVIDIA 驱动，并在 Windows「设置 → 系统 → 显示 → HDR」中开启 HDR。</p>
+
+            <div class="help-tips">
+                <article class="help-tip-card">
+                    <h3 data-i18n="helpTip1Title">搜不到设备怎么办？</h3>
+                    <p><span data-i18n="helpTip1Prefix">开启 VPN 或虚拟机时，可在「设置」屏蔽 </span><code>utun</code> / <code>docker</code><span data-i18n="helpTip1Suffix"> 等虚拟网卡。</span></p>
+                </article>
+                <article class="help-tip-card">
+                    <h3 data-i18n="helpTip2Title">手机网页遥控</h3>
+                    <p><span data-i18n="helpTip2Prefix">在「设置」启用 </span><code>/remote</code><span data-i18n="helpTip2Suffix"> 并设置 6 位配对码，手机浏览器打开局域网地址即可控制。</span></p>
+                </article>
             </div>
+
+            <details class="expert-box help-details">
+                <summary data-i18n="hdrTitle">Windows RTX Video 超分 / HDR 说明</summary>
+                <p class="help-details-text" data-i18n="hdrDesc">受支持的 NVIDIA RTX 显卡会自动配置 VSR 与 HDR（可在托盘菜单分别开关）。开启 HDR 需支持 HDR 的显示器、较新驱动，并在 Windows「设置 → 系统 → 显示 → HDR」中启用。</p>
+            </details>
+
             <p class="help-footer">源码、构建指南与许可证说明见
                 <a id="repo-footer-link" href="#repo" target="_blank" rel="noreferrer">GitHub 仓库</a>。
             </p>

@@ -78,6 +78,10 @@ EOF
   touch "${APP_DIR}"
   echo "  -> slim core macOS app bundle (DLNA + MPV): ${APP_DIR}"
 
+  # Ad-hoc sign the bundle so downloaded DMGs don't report "damaged"; users can
+  # still approve via System Settings > Privacy & Security > "Open Anyway".
+  codesign --force --deep --sign - "${APP_DIR}"
+
   # Package a distributable DMG (host macOS only; hdiutil is always present).
   if [[ "${HOST_OS}" == "Darwin" ]] && command -v hdiutil >/dev/null 2>&1; then
     DMG_STAGE="${OUT_DIR}/dmg-stage"

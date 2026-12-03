@@ -140,6 +140,16 @@ func TestSwitchableRendererAndIINAStartParsing(t *testing.T) {
 		t.Fatal("unexpected parseStartSeconds result")
 	}
 
+	iinaArgs := BuildIINAArgs("/tmp/iina.sock", 30, "https://example.com/video.mp4")
+	for _, want := range []string{"--no-stdin", "--keep-running", "--mpv-input-ipc-server=/tmp/iina.sock", "--mpv-start=30", "--", "https://example.com/video.mp4"} {
+		if !slices.Contains(iinaArgs, want) {
+			t.Fatalf("expected %q in IINA args: %v", want, iinaArgs)
+		}
+	}
+	if iinaArgsNoStart := BuildIINAArgs("/tmp/iina.sock", 0, "https://example.com/live.m3u8"); slices.Contains(iinaArgsNoStart, "--mpv-start=0") {
+		t.Fatalf("did not expect --mpv-start=0 when startSec is 0: %v", iinaArgsNoStart)
+	}
+
 	m3u := "#EXTM3U\n#EXTINF:-1,CCTV-1\n" + "http" + "://example.com/cctv1.m3u8\n#EXTINF:-1,CCTV-5\n" + "http" + "://example.com/cctv5.m3u8\n"
 	entries := ParseM3U8Entries(m3u)
 	if len(entries) != 2 || entries[0].Title != "CCTV-1" || entries[1].Title != "CCTV-5" {

@@ -203,9 +203,11 @@ class IINARenderer(MPVRenderer):
         self._cleanup_socket_file()
         params = [
             self.path,
+            '--no-stdin',
             '--keep-running',
             f'--mpv-input-ipc-server={self.mpv_sock}',
             f'--mpv-start={start}',
+            '--',
             url,
         ]
         logger.info("Starting IINA: %s", self.path)
