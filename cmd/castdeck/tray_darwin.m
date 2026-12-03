@@ -24,7 +24,7 @@ extern void goTrayAction(const char *action);
 + (CGFloat)preferredWidthForTitle:(NSString *)title {
     NSDictionary *attrs = @{ NSFontAttributeName: [self menuLabelFont] };
     NSSize sz = [title sizeWithAttributes:attrs];
-    return ceil(28.0 + sz.width + 20.0);
+    return ceil(24.0 + sz.width + 20.0);
 }
 
 - (instancetype)initWithTitle:(NSString *)title
@@ -71,6 +71,10 @@ extern void goTrayAction(const char *action);
     [self setNeedsDisplay:YES];
 }
 
+- (BOOL)acceptsFirstMouse:(NSEvent *)event {
+    return YES;
+}
+
 - (void)mouseDown:(NSEvent *)event {
     // Keep tracking so mouseUp fires without dismissing the enclosing NSMenu.
 }
@@ -90,7 +94,7 @@ extern void goTrayAction(const char *action);
 
     if (self.hovered) {
         NSRect bgRect = NSInsetRect(self.bounds, 5.0, 0.5);
-        NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:bgRect xRadius:4.0 yRadius:4.0];
+        NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:bgRect xRadius:5.0 yRadius:5.0];
         [[NSColor selectedContentBackgroundColor] setFill];
         [path fill];
     }
@@ -105,7 +109,7 @@ extern void goTrayAction(const char *action);
         };
         NSSize csz = [@"✓" sizeWithAttributes:checkAttrs];
         CGFloat cy = floor((NSHeight(self.bounds) - csz.height) / 2.0);
-        [@"✓" drawAtPoint:NSMakePoint(11.0, cy) withAttributes:checkAttrs];
+        [@"✓" drawAtPoint:NSMakePoint(9.0, cy) withAttributes:checkAttrs];
     }
 
     NSDictionary *attrs = @{
@@ -114,7 +118,7 @@ extern void goTrayAction(const char *action);
     };
     NSSize tsz = [self.titleText sizeWithAttributes:attrs];
     CGFloat ty = floor((NSHeight(self.bounds) - tsz.height) / 2.0);
-    [self.titleText drawAtPoint:NSMakePoint(28.0, ty) withAttributes:attrs];
+    [self.titleText drawAtPoint:NSMakePoint(24.0, ty) withAttributes:attrs];
 }
 
 @end
@@ -127,6 +131,8 @@ extern void goTrayAction(const char *action);
 @property (strong, nonatomic) NSMenu *rootMenu;
 @property (strong, nonatomic) NSMutableDictionary<NSString *, NSMutableArray<MacastStayOpenItemView *> *> *groupViews;
 @property (assign, nonatomic) BOOL isMenuOpen;
+@property (assign, nonatomic) NSInteger currentIconMode;
+@property (assign, nonatomic) BOOL hasIconMode;
 - (void)rebuildMenuFromJSON:(NSString *)jsonStr;
 - (void)applyIconOnlyFromJSON:(NSString *)jsonStr;
 @end
@@ -147,18 +153,22 @@ static MacastTrayDelegate *gTrayDelegate = nil;
     if (self.statusItem == nil) {
         return;
     }
-    if (self.iconData.length > 0) {
-        NSImage *img = [[NSImage alloc] initWithData:self.iconData];
-        if (img != nil) {
-            [img setSize:NSMakeSize(18, 18)];
-            [img setTemplate:(iconMode != 1)];
-            self.statusItem.button.image = img;
-            self.statusItem.button.title = @"";
+    if (!self.hasIconMode || self.currentIconMode != iconMode) {
+        self.currentIconMode = iconMode;
+        self.hasIconMode = YES;
+        if (self.iconData.length > 0) {
+            NSImage *img = [[NSImage alloc] initWithData:self.iconData];
+            if (img != nil) {
+                [img setSize:NSMakeSize(18, 18)];
+                [img setTemplate:(iconMode != 1)];
+                self.statusItem.button.image = img;
+                self.statusItem.button.title = @"";
+            } else {
+                self.statusItem.button.title = @"CastDeck";
+            }
         } else {
-            self.statusItem.button.title = @"Macast";
+            self.statusItem.button.title = @"CastDeck";
         }
-    } else {
-        self.statusItem.button.title = @"Macast";
     }
     self.statusItem.button.toolTip = tooltip ?: @"CastDeck";
 }
@@ -177,6 +187,9 @@ static MacastTrayDelegate *gTrayDelegate = nil;
     }
     NSString *headerTitle = state[@"header_title"] ?: @"CastDeck";
     NSInteger iconMode = [state[@"menubar_icon"] integerValue];
+    if (self.hasIconMode && self.currentIconMode == iconMode) {
+        return;
+    }
     [self applyIconMode:iconMode tooltip:headerTitle];
 }
 
@@ -217,8 +230,10 @@ static MacastTrayDelegate *gTrayDelegate = nil;
 
 - (void)normalizeStayOpenWidthsInMenu:(NSMenu *)menu {
     CGFloat maxWidth = 160.0;
+    BOOL hasStayOpen = NO;
     for (NSMenuItem *item in menu.itemArray) {
         if ([item.view isKindOfClass:[MacastStayOpenItemView class]]) {
+            hasStayOpen = YES;
             MacastStayOpenItemView *v = (MacastStayOpenItemView *)item.view;
             CGFloat w = [MacastStayOpenItemView preferredWidthForTitle:v.titleText];
             if (w > maxWidth) {
@@ -231,11 +246,16 @@ static MacastTrayDelegate *gTrayDelegate = nil;
             }
         }
     }
+    NSImage *blankStateImg = hasStayOpen ? [[NSImage alloc] initWithSize:NSMakeSize(10.0, 10.0)] : nil;
     for (NSMenuItem *item in menu.itemArray) {
         if ([item.view isKindOfClass:[MacastStayOpenItemView class]]) {
             NSRect f = item.view.frame;
             f.size.width = maxWidth;
             item.view.frame = f;
+        } else if (hasStayOpen && !item.isSeparatorItem && item.state == NSControlStateValueOff) {
+            // Reserve the native checkmark column on standard items so all labels
+            // align vertically with stay-open checkmark rows.
+            item.offStateImage = blankStateImg;
         }
     }
 }
@@ -345,6 +365,7 @@ static MacastTrayDelegate *gTrayDelegate = nil;
     }
 
     [menu addItem:[self makeActionItem:(isEN ? @"Stop Playback" : @"停止播放") actionKey:@"action:stop" checked:NO keyEquiv:@""]];
+    [menu addItem:[NSMenuItem separatorItem]];
 
     NSMenu *protoSub = [[NSMenu alloc] init];
     NSArray *protocols = [state[@"protocols"] isKindOfClass:[NSArray class]] ? state[@"protocols"] : @[@"DLNA"];
@@ -385,6 +406,7 @@ static MacastTrayDelegate *gTrayDelegate = nil;
     }
     [self normalizeStayOpenWidthsInMenu:sizeSub];
     [playerSub addItem:[self makeSubmenuItem:(isEN ? @"Window Size" : @"窗口大小") submenu:sizeSub]];
+    [playerSub addItem:[NSMenuItem separatorItem]];
 
     BOOL hw = [state[@"player_hw"] boolValue];
     BOOL ontop = [state[@"player_ontop"] boolValue];
@@ -410,10 +432,12 @@ static MacastTrayDelegate *gTrayDelegate = nil;
 
     NSMenu *langSub = [[NSMenu alloc] init];
     NSString *curLang = state[@"language"] ?: @"auto";
-    [langSub addItem:[self makeActionItem:(isEN ? @"Auto" : @"自动") actionKey:@"lang:auto" checked:[curLang isEqualToString:@"auto"] keyEquiv:@""]];
-    [langSub addItem:[self makeActionItem:@"简体中文" actionKey:@"lang:zh_CN" checked:[curLang isEqualToString:@"zh_CN"] keyEquiv:@""]];
-    [langSub addItem:[self makeActionItem:@"English" actionKey:@"lang:en_US" checked:[curLang isEqualToString:@"en_US"] keyEquiv:@""]];
+    [langSub addItem:[self makeStayOpenItem:(isEN ? @"Auto" : @"自动") actionKey:@"lang:auto" groupKey:@"lang" checked:[curLang isEqualToString:@"auto"]]];
+    [langSub addItem:[self makeStayOpenItem:@"简体中文" actionKey:@"lang:zh_CN" groupKey:@"lang" checked:[curLang isEqualToString:@"zh_CN"]]];
+    [langSub addItem:[self makeStayOpenItem:@"English" actionKey:@"lang:en_US" groupKey:@"lang" checked:[curLang isEqualToString:@"en_US"]]];
+    [self normalizeStayOpenWidthsInMenu:langSub];
     [moreSub addItem:[self makeSubmenuItem:(isEN ? @"Language" : @"语言") submenu:langSub]];
+    [moreSub addItem:[NSMenuItem separatorItem]];
 
     BOOL startAtLogin = [state[@"start_at_login"] boolValue];
     BOOL checkUpdate = [state[@"check_update"] boolValue];
