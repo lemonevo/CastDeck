@@ -2,6 +2,9 @@ package nva
 
 import (
 	"bytes"
+	"compress/flate"
+	"compress/gzip"
+	"compress/zlib"
 	"encoding/xml"
 	"fmt"
 	"io"
@@ -61,12 +64,21 @@ func DownloadDanmaku(client *http.Client, cid, outPath string) (string, error) {
 		return "", err
 	}
 	req.Header.Set("User-Agent", "Macast")
+	req.Header.Set("Referer", "https://www.bilibili.com/client")
+	req.Header.Set("Origin", "https://www.bilibili.com")
 	resp, err := client.Do(req)
 	if err != nil {
 		return "", err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("danmaku api http %d", resp.StatusCode)
+	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 16*1024*1024))
+	if err != nil {
+		return "", err
+	}
+	raw, err = decompressDanmakuBody(raw, resp.Header.Get("Content-Encoding"))
 	if err != nil {
 		return "", err
 	}
@@ -83,10 +95,54 @@ func DownloadDanmaku(client *http.Client, cid, outPath string) (string, error) {
 	return outPath, nil
 }
 
+// decompressDanmakuBody handles Bilibili's Content-Encoding: deflate (raw RFC 1951
+// deflate or zlib-wrapped) as well as gzip, which Go's net/http does not decode
+// automatically for deflate.
+func decompressDanmakuBody(raw []byte, contentEncoding string) ([]byte, error) {
+	enc := strings.ToLower(strings.TrimSpace(contentEncoding))
+	if enc == "gzip" || (len(raw) >= 2 && raw[0] == 0x1f && raw[1] == 0x8b) {
+		gr, err := gzip.NewReader(bytes.NewReader(raw))
+		if err != nil {
+			return nil, err
+		}
+		defer gr.Close()
+		return io.ReadAll(io.LimitReader(gr, 16*1024*1024))
+	}
+	if enc == "deflate" || (len(raw) > 0 && !bytes.HasPrefix(bytes.TrimSpace(raw), []byte("<"))) {
+		fr := flate.NewReader(bytes.NewReader(raw))
+		if decoded, err := io.ReadAll(io.LimitReader(fr, 16*1024*1024)); err == nil && len(decoded) > 0 {
+			_ = fr.Close()
+			return decoded, nil
+		}
+		_ = fr.Close()
+		if zr, err := zlib.NewReader(bytes.NewReader(raw)); err == nil {
+			decoded, zerr := io.ReadAll(io.LimitReader(zr, 16*1024*1024))
+			_ = zr.Close()
+			if zerr == nil && len(decoded) > 0 {
+				return decoded, nil
+			}
+		}
+	}
+	return raw, nil
+}
+
+func sanitizeXMLBytes(raw []byte) []byte {
+	out := make([]byte, 0, len(raw))
+	for _, b := range raw {
+		if b < 0x20 && b != '\t' && b != '\n' && b != '\r' {
+			continue
+		}
+		out = append(out, b)
+	}
+	return out
+}
+
 // ConvertXMLToASS parses Bilibili XML danmaku bytes and renders an ASS subtitle document.
 func ConvertXMLToASS(raw []byte, cid string) (string, error) {
 	var parsed danmakuXML
-	if err := xml.NewDecoder(bytes.NewReader(raw)).Decode(&parsed); err != nil {
+	dec := xml.NewDecoder(bytes.NewReader(sanitizeXMLBytes(raw)))
+	dec.Strict = false
+	if err := dec.Decode(&parsed); err != nil {
 		return "", err
 	}
 

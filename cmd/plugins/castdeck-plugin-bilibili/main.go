@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"flag"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -23,7 +24,6 @@ func main() {
 	cfgDir := flag.String("config-dir", "", "CastDeck config directory")
 	flag.Parse()
 
-	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	if *cfgDir == "" && *cfgPath != "" {
 		*cfgDir = filepath.Dir(*cfgPath)
 	}
@@ -35,6 +35,17 @@ func main() {
 	if *cfgPath == "" && *cfgDir != "" {
 		*cfgPath = filepath.Join(*cfgDir, config.SettingsFile)
 	}
+
+	var logWriter io.Writer = os.Stderr
+	if *cfgDir != "" {
+		if err := os.MkdirAll(*cfgDir, 0o755); err == nil {
+			if lf, err := os.OpenFile(filepath.Join(*cfgDir, "nva-plugin.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644); err == nil {
+				logWriter = io.MultiWriter(os.Stderr, lf)
+				defer lf.Close()
+			}
+		}
+	}
+	logger := slog.New(slog.NewTextHandler(logWriter, &slog.HandlerOptions{Level: slog.LevelInfo}))
 
 	cfg, err := config.Load(*cfgPath)
 	if err != nil {

@@ -1,6 +1,10 @@
 package nva
 
 import (
+	"bytes"
+	"compress/flate"
+	"compress/gzip"
+	"compress/zlib"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -184,5 +188,43 @@ func TestPlaySuccessAndEpisodeSwitchBroadcast(t *testing.T) {
 	joined := strings.Join(methods, ",")
 	if !strings.Contains(joined, "OnEpisodeSwitch") || !strings.Contains(joined, "PLAY_SUCCESS") {
 		t.Fatalf("expected OnEpisodeSwitch and PLAY_SUCCESS, got methods=%v", methods)
+	}
+}
+
+func TestDecompressDanmakuBodyAndSanitizeXML(t *testing.T) {
+	sample := "<i><d p=\"1.5,1,25,16777215,1700000000,0,abc,101\">test\x00\x0b弹幕</d></i>"
+
+	var rawDeflate bytes.Buffer
+	fw, _ := flate.NewWriter(&rawDeflate, flate.DefaultCompression)
+	_, _ = fw.Write([]byte(sample))
+	_ = fw.Close()
+
+	decDeflate, err := decompressDanmakuBody(rawDeflate.Bytes(), "deflate")
+	if err != nil {
+		t.Fatalf("raw deflate decode failed: %v", err)
+	}
+	ass, err := ConvertXMLToASS(decDeflate, "101")
+	if err != nil || !strings.Contains(ass, "test弹幕") {
+		t.Fatalf("ConvertXMLToASS after deflate failed: err=%v ass=%s", err, ass)
+	}
+
+	var zlibBuf bytes.Buffer
+	zw := zlib.NewWriter(&zlibBuf)
+	_, _ = zw.Write([]byte(sample))
+	_ = zw.Close()
+
+	decZlib, err := decompressDanmakuBody(zlibBuf.Bytes(), "deflate")
+	if err != nil || !strings.Contains(string(decZlib), "test") {
+		t.Fatalf("zlib decode failed: err=%v", err)
+	}
+
+	var gzipBuf bytes.Buffer
+	gw := gzip.NewWriter(&gzipBuf)
+	_, _ = gw.Write([]byte(sample))
+	_ = gw.Close()
+
+	decGzip, err := decompressDanmakuBody(gzipBuf.Bytes(), "gzip")
+	if err != nil || !strings.Contains(string(decGzip), "test") {
+		t.Fatalf("gzip decode failed: err=%v", err)
 	}
 }

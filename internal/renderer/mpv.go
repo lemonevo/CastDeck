@@ -345,7 +345,14 @@ func (r *MPVRenderer) HandleIPCMessage(line []byte) {
 		case "file-loaded":
 			r.mu.Lock()
 			r.fileLoaded = true
-			actions := make([]func(), 0, len(r.deferred))
+			orderedKeys := []string{"audio", "subtitle", "subtitle_visible"}
+			var actions []func()
+			for _, k := range orderedKeys {
+				if fn, ok := r.deferred[k]; ok {
+					actions = append(actions, fn)
+					delete(r.deferred, k)
+				}
+			}
 			for k, fn := range r.deferred {
 				actions = append(actions, fn)
 				delete(r.deferred, k)
@@ -568,7 +575,10 @@ func (r *MPVRenderer) SetSubtitleFile(path string, title string) error {
 }
 
 func (r *MPVRenderer) SetSubtitleVisible(visible bool) error {
-	return r.sendCommand([]any{"set_property", "sub-visibility", boolYesNo(visible)})
+	r.deferOnFileLoaded("subtitle_visible", func() {
+		_ = r.sendCommand([]any{"set_property", "sub-visibility", boolYesNo(visible)})
+	})
+	return nil
 }
 
 func (r *MPVRenderer) ShowText(text string, durationMS int) error {

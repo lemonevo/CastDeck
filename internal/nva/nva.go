@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -57,8 +58,9 @@ type session struct {
 	writeMu     sync.Mutex
 	counter     uint32
 	closed      bool
-	danmakuOpen bool
-	danmakuCID  string
+	danmakuOpen       bool
+	danmakuSwitchSave bool
+	danmakuCID        string
 	aid         string
 	oid         string
 	cid         string
@@ -184,11 +186,12 @@ func (p *Protocol) handleNVASession(w http.ResponseWriter, r *http.Request) {
 	_ = rw.Flush()
 
 	sess := &session{
-		proto:       p,
-		conn:        conn,
-		danmakuOpen: p.store.Snapshot().DisplaySubtitle,
-		desireSpeed: 1.0,
-		playURLType: 1,
+		proto:             p,
+		conn:              conn,
+		danmakuOpen:       p.store.Snapshot().DisplaySubtitle,
+		danmakuSwitchSave: true,
+		desireSpeed:       1.0,
+		playURLType:       1,
 	}
 	p.mu.Lock()
 	p.sessions[sess] = struct{}{}
@@ -456,6 +459,10 @@ func (s *session) handlePlay(params map[string]any, directURL string) {
 	s.desireQn = intParam(params, "userDesireQn", 80)
 	s.currentQn = s.desireQn
 	s.desireSpeed = floatParam(params, "userDesireSpeed", 1.0)
+	s.danmakuSwitchSave = boolParam(params, "danmakuSwitchSave", true)
+	if s.danmakuSwitchSave {
+		s.danmakuOpen = s.proto.store.Snapshot().DisplaySubtitle
+	}
 	s.titleP = ""
 	s.playURLType = 1
 	if s.epid != 0 {
@@ -560,11 +567,25 @@ func (s *session) loadVideoInfoAsync() {
 
 func (s *session) loadDanmakuAsync(cid string) {
 	outPath := DanmakuFilePath(s.proto.configDir, cid)
-	if _, err := DownloadDanmaku(s.proto.httpClient, cid, outPath); err != nil {
-		s.proto.logger.Warn("danmaku download failed", "cid", cid, "err", err)
+	needDownload := s.danmakuCID != cid
+	if !needDownload {
+		if info, err := os.Stat(outPath); err != nil || info.Size() < 512 {
+			needDownload = true
+		}
+	}
+	if needDownload {
+		if _, err := DownloadDanmaku(s.proto.httpClient, cid, outPath); err != nil {
+			s.proto.logger.Warn("danmaku download failed", "cid", cid, "err", err)
+			_ = s.proto.renderer.ShowText("弹幕加载失败", 3000)
+			return
+		}
+		s.danmakuCID = cid
+	}
+	if info, err := os.Stat(outPath); err != nil || info.Size() < 512 {
+		s.proto.logger.Info("no danmaku data for cid", "cid", cid)
+		_ = s.proto.renderer.ShowText("该视频暂无弹幕", 3000)
 		return
 	}
-	s.danmakuCID = cid
 	_ = s.proto.renderer.SetSubtitleFile(outPath, "弹幕")
 	_ = s.proto.renderer.SetSubtitleVisible(s.danmakuOpen)
 }
