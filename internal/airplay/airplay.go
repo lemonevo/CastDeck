@@ -569,9 +569,14 @@ func hasEnvKey(env []string, key string) bool {
 func uxplayDarwinLaunchTarget(resolvedBin string, executableFn func() (string, error)) string {
 	exe, err := executableFn()
 	if err == nil && exe != "" {
-		wrapper := filepath.Join(filepath.Dir(exe), "..", "Helpers", "UxPlay.app", "Contents", "MacOS", "uxplay")
-		if _, statErr := os.Stat(wrapper); statErr == nil {
-			return wrapper
+		candidates := []string{
+			filepath.Join(filepath.Dir(exe), "UxPlay.app", "Contents", "MacOS", "uxplay"),
+			filepath.Join(filepath.Dir(exe), "..", "Helpers", "UxPlay.app", "Contents", "MacOS", "uxplay"),
+		}
+		for _, wrapper := range candidates {
+			if _, statErr := os.Stat(wrapper); statErr == nil {
+				return wrapper
+			}
 		}
 	}
 	return resolvedBin

@@ -37,6 +37,8 @@ type Settings struct {
 	AdditionalInterfaces []string `json:"Additional_Interfaces,omitempty"`
 	Language             string   `json:"Language,omitempty"`
 	ExtraProtocols       []string `json:"Extra_Protocols,omitempty"`
+	InstalledPlugins     []string `json:"Installed_Plugins,omitempty"`
+	PluginRepoURL        string   `json:"Plugin_Repo_URL,omitempty"`
 	RemoteControl        int      `json:"RemoteControl"`
 	RemoteControlPin     string   `json:"RemoteControlPin,omitempty"`
 	PlayerSize           int      `json:"PlayerSize"`
@@ -273,7 +275,7 @@ func extractUnknownKeys(all map[string]any) map[string]any {
 		"USN": {}, "CheckUpdate": {}, "StartAtLogin": {}, "MenubarIcon": {},
 		"ApplicationPort": {}, "DLNA_FriendlyName": {}, "Macast_Renderer": {},
 		"Macast_Protocol": {}, "Blocked_Interfaces": {}, "Additional_Interfaces": {},
-		"Language": {}, "Extra_Protocols": {}, "RemoteControl": {},
+		"Language": {}, "Extra_Protocols": {}, "Installed_Plugins": {}, "Plugin_Repo_URL": {}, "RemoteControl": {},
 		"RemoteControlPin": {}, "PlayerSize": {}, "PlayerPosition": {},
 		"PlayerHW": {}, "PlayerOntop": {}, "PlayerDefaultVolume": {},
 		"RTXVideoVSR": {}, "RTXVideoHDR": {},

@@ -15,7 +15,7 @@
         <div class="brand">
             <img class="brand-icon" src="/assets/icon.png" alt="" width="40" height="40">
             <div class="brand-text">
-                <h1>Macast <span>RTX Edition</span></h1>
+                <h1>Cast<span>Deck</span></h1>
                 <p class="subtitle" data-i18n="subtitle">跨平台原生 Go 投屏接收端 · DLNA / AirPlay / B 站弹幕</p>
             </div>
         </div>
@@ -63,12 +63,21 @@
 
             <div class="section-heading">
                 <div>
-                    <h2 data-i18n="componentsTitle">内置组件管理</h2>
-                    <p class="section-desc" data-i18n="componentsDesc">按当前系统过滤显示可用播放器（Renderer）与投屏协议（Protocol）</p>
+                    <h2 data-i18n="componentsTitle">核心与已安装插件</h2>
+                    <p class="section-desc" data-i18n="componentsDesc">默认提供 MPV 与 DLNA 核心组件，已安装的扩展协议和播放器会同步显示在菜单栏中</p>
                 </div>
                 <button type="button" class="secondary" id="refresh-components" data-i18n="refresh">刷新</button>
             </div>
             <div id="components" class="component-list" aria-live="polite"></div>
+
+            <div class="section-heading section-heading-spaced">
+                <div>
+                    <h2 data-i18n="storeTitle">远程插件商店（GitHub Releases）</h2>
+                    <p class="section-desc" data-i18n="storeDesc">按需从远程仓库下载独立 Go 插件二进制并校验 SHA256，卸载时删除磁盘文件释放空间</p>
+                </div>
+                <button type="button" class="secondary" id="refresh-store" data-i18n="refresh">刷新</button>
+            </div>
+            <div id="available-plugins" class="component-list" aria-live="polite"></div>
         </section>
 
         <!-- 2. 设置（合并精简） -->

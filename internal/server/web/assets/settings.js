@@ -22,8 +22,18 @@ const I18N = {
         f3Tag: "本地安全",
         f3Title: "回环管理 · 局域网遥控",
         f3Desc: "控制台仅限本机访问并校验会话令牌；手机可通过 6 位 PIN 码安全使用 /remote。",
-        componentsTitle: "内置组件管理",
-        componentsDesc: "按当前系统过滤显示可用播放器（Renderer）与投屏协议（Protocol）",
+        componentsTitle: "核心与已安装插件",
+        componentsDesc: "核心仅内置 MPV 与 DLNA，已下载的远程插件显示实际磁盘占用，卸载即删除本地文件",
+        storeTitle: "远程插件商店（GitHub Releases）",
+        storeDesc: "按需从远程仓库下载独立 Go 插件二进制并校验 SHA256，节约存储空间",
+        loadingStore: "正在从远程仓库拉取插件清单……",
+        storeFailed: "无法拉取远程插件清单：{error}",
+        allPluginsInstalled: "当前系统可用的远程插件已全部安装。",
+        installPlugin: "下载安装",
+        installingPlugin: "正在下载……",
+        notAvailableForOS: "暂不支持当前系统架构",
+        removePlugin: "卸载删除",
+        removingPlugin: "正在删除……",
         refresh: "刷新",
         localOnly: "仅限本机",
         settingsTitle: "系统与投屏设置",
@@ -115,8 +125,18 @@ const I18N = {
         f3Tag: "Local Security",
         f3Title: "Localhost Only · PIN Remote",
         f3Desc: "Settings are restricted to localhost with CSRF tokens; phones can use /remote with a 6-digit PIN.",
-        componentsTitle: "Built-in Components",
-        componentsDesc: "Available renderers and casting protocols for this operating system",
+        componentsTitle: "Core & Installed Plugins",
+        componentsDesc: "Core bundles MPV & DLNA only; downloaded plugins show disk size and uninstalling deletes files",
+        storeTitle: "Remote Plugin Store (GitHub Releases)",
+        storeDesc: "Download standalone Go plugin binaries on demand with SHA256 verification to save disk space",
+        loadingStore: "Fetching remote plugin catalog...",
+        storeFailed: "Failed to load remote plugin catalog: {error}",
+        allPluginsInstalled: "All remote plugins for this platform are already installed.",
+        installPlugin: "Download",
+        installingPlugin: "Downloading...",
+        notAvailableForOS: "Not built for this OS/arch",
+        removePlugin: "Uninstall",
+        removingPlugin: "Removing...",
         refresh: "Refresh",
         localOnly: "Local Only",
         settingsTitle: "Settings",
@@ -205,6 +225,8 @@ const state = {
     remotePin: "",
     remoteUrls: [],
     components: [],
+    storePlugins: [],
+    storeError: "",
     interfaces: [],
 };
 
@@ -215,7 +237,8 @@ const resolveUiLang = (pref, locale) => {
     if (pref === "en_US") {
         return "en";
     }
-    const candidate = String(locale || navigator.language || "en").toLowerCase();
+    const serverLocale = locale && locale !== "auto" ? locale : "";
+    const candidate = String(serverLocale || navigator.language || "zh").toLowerCase();
     return candidate.startsWith("zh") ? "zh" : "en";
 };
 
@@ -389,50 +412,140 @@ const activateComponent = async (pluginType, title, button) => {
     }
 };
 
-const renderComponents = () => {
-    const target = document.querySelector("#components");
-    if (!target) {
-        return;
+const formatBytes = (bytes) => {
+    if (!bytes || bytes <= 0) {
+        return "";
     }
-    target.replaceChildren();
-    const visible = state.components.filter((c) => supportsCurrentPlatform(c.platform));
-    if (visible.length === 0) {
-        renderEmpty(target, t("noExtraComponents"));
-        return;
+    if (bytes < 1024 * 1024) {
+        return `${(bytes / 1024).toFixed(0)} KB`;
     }
-    visible.forEach((component) => {
-        const titleText = component.title || component.renderer || component.protocol || "Component";
-        const idName = component.renderer || component.protocol || titleText;
-        const type = component.type === "protocol" ? "protocol" : "renderer";
-        const active = isComponentActive(type, titleText, idName);
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+};
 
-        const card = document.createElement("article");
-        card.className = `component-card${active ? " is-active" : ""}`;
+const installPlugin = async (id, title, button) => {
+    if (button) {
+        button.disabled = true;
+        button.textContent = t("installingPlugin");
+    }
+    try {
+        const body = new URLSearchParams({
+            "install-plugin": JSON.stringify({ id, title }),
+        });
+        const response = await fetch("/", {
+            method: "POST",
+            credentials: "same-origin",
+            headers: {
+                "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
+                "X-Macast-CSRF": state.csrfToken,
+            },
+            body,
+        });
+        if (!response.ok) {
+            throw new Error(`HTTP ${response.status}`);
+        }
+        const result = await response.json();
+        if (result.code !== 0) {
+            throw new Error(result.message || t("actionFailed"));
+        }
+        await Promise.all([loadComponents(), loadStore()]);
+    } catch (error) {
+        if (button) {
+            button.disabled = false;
+            button.textContent = t("installPlugin");
+            button.title = error.message;
+        }
+        window.alert(`${t("actionFailed")}: ${error.message}`);
+    }
+};
 
-        const head = document.createElement("div");
-        head.className = "card-head";
-        const title = document.createElement("strong");
-        title.textContent = titleText;
-        const badge = document.createElement("span");
-        badge.className = "type-pill";
-        badge.textContent = type === "protocol" ? "Protocol" : "Renderer";
-        head.append(title, badge);
+const removePlugin = async (id, title, button) => {
+    if (button) {
+        button.disabled = true;
+        button.textContent = t("removingPlugin");
+    }
+    try {
+        const body = new URLSearchParams({
+            "remove-plugin": JSON.stringify({ id, title }),
+        });
+        const response = await fetch("/", {
+            method: "POST",
+            credentials: "same-origin",
+            headers: {
+                "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
+                "X-Macast-CSRF": state.csrfToken,
+            },
+            body,
+        });
+        if (response.ok) {
+            const result = await response.json();
+            if (result.code === 0) {
+                await Promise.all([loadComponents(), loadStore()]);
+                return;
+            }
+        }
+    } catch (error) {
+        // ignore
+    }
+    await Promise.all([loadComponents(), loadStore()]);
+};
 
-        const description = document.createElement("p");
-        description.textContent = component.desc || t("localComponent");
+const buildComponentCard = (component, installed) => {
+    const titleText = component.title || component.renderer || component.protocol || "Component";
+    const idName = component.id || component.renderer || component.protocol || titleText;
+    const type = component.type === "protocol" ? "protocol" : "renderer";
+    const active = installed && isComponentActive(type, titleText, idName);
+    const isParallel = installed && state.extraProtocols.includes(titleText);
 
-        const footer = document.createElement("div");
-        footer.className = "component-actions";
-        const meta = document.createElement("small");
-        meta.textContent = [
-            component.version ? `v${component.version}` : "",
-            component.platform || "",
-            component.author || "CastDeck",
-        ].filter(Boolean).join(" · ");
+    const card = document.createElement("article");
+    card.className = `component-card${active || isParallel ? " is-active" : ""}`;
 
-        const actionsBox = document.createElement("div");
-        actionsBox.className = "plugin-buttons";
-        const isParallel = state.extraProtocols.includes(titleText);
+    const head = document.createElement("div");
+    head.className = "card-head";
+    const title = document.createElement("strong");
+    title.textContent = titleText;
+    const badges = document.createElement("div");
+    badges.className = "card-badges";
+    if (isParallel && !active) {
+        const pPill = document.createElement("span");
+        pPill.className = "active-pill";
+        pPill.textContent = t("parallelOn");
+        badges.append(pPill);
+    }
+    const badge = document.createElement("span");
+    badge.className = "type-pill";
+    badge.textContent = type === "protocol" ? "Protocol" : "Renderer";
+    badges.append(badge);
+    head.append(title, badges);
+
+    const description = document.createElement("p");
+    const descText = (state.uiLang === "en" && component.desc_en) ? component.desc_en : (component.desc || t("localComponent"));
+    description.textContent = descText;
+
+    const footer = document.createElement("div");
+    footer.className = "component-actions";
+    const sizeLabel = formatBytes(installed ? component.size_bytes : component.asset_size);
+    const meta = document.createElement("small");
+    meta.textContent = [
+        component.version ? `v${component.version}` : "",
+        sizeLabel,
+        component.author || "CastDeck",
+    ].filter(Boolean).join(" · ");
+
+    const actionsBox = document.createElement("div");
+    actionsBox.className = "plugin-buttons";
+    if (!installed) {
+        const installBtn = document.createElement("button");
+        installBtn.type = "button";
+        installBtn.className = "secondary";
+        if (component.available === false) {
+            installBtn.disabled = true;
+            installBtn.textContent = t("notAvailableForOS");
+        } else {
+            installBtn.textContent = t("installPlugin");
+            installBtn.addEventListener("click", () => installPlugin(idName, titleText, installBtn));
+        }
+        actionsBox.append(installBtn);
+    } else {
         if (component.supports_parallel && !active) {
             const pBtn = document.createElement("button");
             pBtn.type = "button";
@@ -447,12 +560,6 @@ const renderComponents = () => {
             activePill.textContent = t("activeNow");
             actionsBox.append(activePill);
         } else {
-            if (isParallel) {
-                const pPill = document.createElement("span");
-                pPill.className = "active-pill";
-                pPill.textContent = t("parallelOn");
-                actionsBox.append(pPill);
-            }
             const btn = document.createElement("button");
             btn.type = "button";
             btn.className = "secondary";
@@ -460,11 +567,53 @@ const renderComponents = () => {
             btn.addEventListener("click", () => activateComponent(type, titleText, btn));
             actionsBox.append(btn);
         }
-        footer.append(meta, actionsBox);
+        if (!component.builtin) {
+            const rmBtn = document.createElement("button");
+            rmBtn.type = "button";
+            rmBtn.className = "ghost";
+            rmBtn.textContent = t("removePlugin");
+            rmBtn.addEventListener("click", () => removePlugin(idName, titleText, rmBtn));
+            actionsBox.append(rmBtn);
+        }
+    }
+    footer.append(meta, actionsBox);
+    card.append(head, description, footer);
+    return card;
+};
 
-        card.append(head, description, footer);
-        target.append(card);
-    });
+const renderStore = () => {
+    const storeTarget = document.querySelector("#available-plugins");
+    if (!storeTarget) {
+        return;
+    }
+    storeTarget.replaceChildren();
+    if (state.storeError) {
+        renderEmpty(storeTarget, t("storeFailed", { error: state.storeError }));
+        return;
+    }
+    const availableList = state.storePlugins.filter(
+        (c) => !c.installed && supportsCurrentPlatform(c.platform),
+    );
+    if (availableList.length === 0) {
+        renderEmpty(storeTarget, t("allPluginsInstalled"));
+        return;
+    }
+    availableList.forEach((c) => storeTarget.append(buildComponentCard(c, false)));
+};
+
+const renderComponents = () => {
+    const installedTarget = document.querySelector("#components");
+    if (!installedTarget) {
+        return;
+    }
+    installedTarget.replaceChildren();
+    const installedList = state.components.filter((c) => supportsCurrentPlatform(c.platform));
+    if (installedList.length === 0) {
+        renderEmpty(installedTarget, t("noExtraComponents"));
+    } else {
+        installedList.forEach((c) => installedTarget.append(buildComponentCard(c, true)));
+    }
+    renderStore();
 };
 
 const toggleExtraProtocol = async (title, enabled, button) => {
@@ -498,6 +647,27 @@ const toggleExtraProtocol = async (title, enabled, button) => {
     await loadComponents();
 };
 
+const loadStore = async () => {
+    const storeTarget = document.querySelector("#available-plugins");
+    if (storeTarget) {
+        renderEmpty(storeTarget, t("loadingStore"));
+    }
+    state.storeError = "";
+    try {
+        const data = await api("plugin-repo");
+        if (data.code !== 0) {
+            state.storeError = data.message || t("actionFailed");
+            state.storePlugins = [];
+        } else {
+            state.storePlugins = Array.isArray(data.plugins) ? data.plugins : [];
+        }
+    } catch (error) {
+        state.storeError = error.message;
+        state.storePlugins = [];
+    }
+    renderStore();
+};
+
 const loadComponents = async () => {
     const target = document.querySelector("#components");
     renderEmpty(target, t("loadingComponents"));
@@ -506,9 +676,7 @@ const loadComponents = async () => {
         if (data.language) {
             state.languagePref = data.language;
         }
-        if (data.locale) {
-            state.serverLocale = data.locale;
-        }
+        state.serverLocale = data.locale || "";
         state.platform = data.platform || "";
         state.activeRenderer = data.active_renderer || "";
         state.activeProtocol = data.active_protocol || "";
@@ -884,6 +1052,10 @@ window.addEventListener("DOMContentLoaded", async () => {
         button.addEventListener("click", () => activatePage(button.dataset.page));
     });
     document.querySelector("#refresh-components").addEventListener("click", loadComponents);
+    const refreshStoreButton = document.querySelector("#refresh-store");
+    if (refreshStoreButton) {
+        refreshStoreButton.addEventListener("click", loadStore);
+    }
     document.querySelector("#refresh-log").addEventListener("click", loadLog);
     const copyLogButton = document.querySelector("#copy-log");
     if (copyLogButton) {
@@ -935,6 +1107,7 @@ window.addEventListener("DOMContentLoaded", async () => {
     try {
         await loadSession();
         await loadComponents();
+        await loadStore();
     } catch (error) {
         setConnectionStatus(`${t("connectFailed")} · ${error.message}`, true);
     }

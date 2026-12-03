@@ -18,10 +18,10 @@ import (
 	"sync"
 	"syscall"
 
-	"castdeck/internal/airplay"
 	"castdeck/internal/autostart"
 	"castdeck/internal/config"
-	"castdeck/internal/nva"
+	"castdeck/internal/pluginmgr"
+	"castdeck/internal/pluginrpc"
 	"castdeck/internal/protocol"
 	"castdeck/internal/renderer"
 	"castdeck/internal/server"
@@ -85,51 +85,18 @@ func shouldEnableNVA(cfg *config.Settings, flagEnabled bool) bool {
 	return false
 }
 
-func buildRendererByName(name string, cfg *config.Settings, cfgDir, mpvBin string, store *state.Store, logger *slog.Logger, dryRun bool) renderer.Renderer {
+func buildRendererByName(name string, cfg *config.Settings, cfgPath, cfgDir, mpvBin string, pm *pluginmgr.Manager, store *state.Store, logger *slog.Logger, dryRun bool) renderer.Renderer {
 	if dryRun {
 		return renderer.NewNoopRenderer(store, logger)
 	}
-	lower := strings.ToLower(strings.TrimSpace(name))
-	switch {
-	case strings.Contains(lower, "iina"):
-		return renderer.NewIINARenderer(cfg, cfgDir, store, logger)
-	case strings.Contains(lower, "potplayer"):
-		return renderer.NewPotPlayerRenderer(cfg, store, logger)
-	case strings.Contains(lower, "live") || strings.Contains(name, "直播"):
-		return renderer.NewLiveRenderer(cfg, cfgDir, mpvBin, store, logger)
-	case strings.Contains(lower, "web") || strings.Contains(name, "网页"):
-		return renderer.NewWebRenderer(cfg, store, logger)
-	case strings.Contains(lower, "pifm") || strings.Contains(name, "树莓派"):
-		return renderer.NewPIFMRenderer(cfg, store, logger)
-	default:
-		return renderer.NewMPVRenderer(cfg, cfgDir, mpvBin, store, logger)
+	trimmed := strings.TrimSpace(name)
+	if trimmed != "" && !strings.EqualFold(trimmed, "MPV") && pm != nil {
+		if mf, binPath := pm.FindInstalled(trimmed); mf != nil && mf.Type == "renderer" && binPath != "" {
+			return pluginrpc.NewRemoteRenderer(mf.Title, binPath, cfgPath, cfgDir, mpvBin, store, logger)
+		}
+		logger.Warn("renderer plugin not installed on disk, falling back to MPV", "renderer", trimmed)
 	}
-}
-
-func availableRenderersForOS() []string {
-	switch runtime.GOOS {
-	case "darwin":
-		return []string{
-			"MPV",
-			"IINA 播放器（IINA Renderer）",
-			"直播播放器（Live Renderer）",
-			"网页播放器（Web Renderer）",
-		}
-	case "windows":
-		return []string{
-			"MPV",
-			"PotPlayer 播放器（PotPlayer Renderer）",
-			"直播播放器（Live Renderer）",
-			"网页播放器（Web Renderer）",
-		}
-	default:
-		return []string{
-			"MPV",
-			"直播播放器（Live Renderer）",
-			"网页播放器（Web Renderer）",
-			"树莓派 FM 发射（PIFMRDS Renderer）",
-		}
-	}
+	return renderer.NewMPVRenderer(cfg, cfgDir, mpvBin, store, logger)
 }
 
 func openBrowserURL(target string) error {
@@ -213,7 +180,8 @@ func main() {
 
 	store := state.NewStore(cfg.PlayerDefaultVolume)
 
-	initialBackend := buildRendererByName(cfg.MacastRenderer, cfg, cfgDir, *flagMPV, store, logger, *flagDryRun)
+	pm := pluginmgr.New(cfgDir, cfg.PluginRepoURL)
+	initialBackend := buildRendererByName(cfg.MacastRenderer, cfg, cfgPath, cfgDir, *flagMPV, pm, store, logger, *flagDryRun)
 	rend := renderer.NewSwitchableRenderer(initialBackend)
 	if err := rend.Start(ctx); err != nil {
 		logger.Error("failed to start renderer", "renderer", rend.Name(), "err", err)
@@ -221,15 +189,16 @@ func main() {
 	}
 	defer func() { _ = rend.Stop() }()
 
-	nvaProto := nva.NewProtocol(cfg, cfgDir, store, rend, logger)
-	defer func() { _ = nvaProto.Stop() }()
+	nvaProxy := pluginrpc.NewNVAProxy(rend, store, logger)
+	defer func() { _ = nvaProxy.Stop() }()
 
 	httpProtocols := []protocol.HTTPProtocol{
 		protocol.NewDLNAProtocol(cfg, server.Version, store, rend, logger),
-		nvaProto,
+		nvaProxy,
 	}
 
 	srv := server.New(cfg, cfgPath, store, rend, logger, httpProtocols...)
+	srv.SetPluginManager(pm)
 
 	var (
 		cfgMu        sync.Mutex
@@ -257,10 +226,13 @@ func main() {
 		desiredRend := cfg.MacastRenderer
 		usn := cfg.USN
 		blocked := slices.Clone(cfg.BlockedInterfaces)
+		repoURL := cfg.PluginRepoURL
 		cfgMu.Unlock()
 
+		pm.SetCatalogURL(repoURL)
+
 		if desiredRend != activeRendID {
-			nextBackend := buildRendererByName(desiredRend, cfg, cfgDir, *flagMPV, store, logger, *flagDryRun)
+			nextBackend := buildRendererByName(desiredRend, cfg, cfgPath, cfgDir, *flagMPV, pm, store, logger, *flagDryRun)
 			if err := rend.Swap(ctx, nextBackend); err != nil {
 				logger.Warn("failed to swap renderer", "target", desiredRend, "err", err)
 			} else {
@@ -271,15 +243,25 @@ func main() {
 		if err := autostart.Sync(startLogin); err != nil {
 			logger.Debug("autostart sync skipped", "enabled", startLogin, "err", err)
 		}
-		if !enableNVA {
-			_ = nvaProto.Stop()
-		}
 		if mpvRend, ok := initialBackend.(*renderer.MPVRenderer); ok && strings.EqualFold(rend.Name(), "MPV") {
 			mpvRend.ApplyLiveSettings()
 		}
 
 		subCtx, cancel := context.WithCancel(ctx)
 		subCancel = cancel
+
+		if enableNVA {
+			if _, binPath := pm.FindInstalled("bilibili"); binPath != "" {
+				if err := nvaProxy.StartPlugin(subCtx, binPath, cfgPath, cfgDir); err != nil {
+					logger.Warn("failed to start bilibili plugin", "err", err)
+				}
+			} else {
+				_ = nvaProxy.Stop()
+				logger.Info("bilibili plugin enabled in config but not installed on disk")
+			}
+		} else {
+			_ = nvaProxy.Stop()
+		}
 
 		subWG.Add(1)
 		go func() {
@@ -297,14 +279,20 @@ func main() {
 		}()
 
 		if enableAirPlay {
-			subWG.Add(1)
-			go func() {
-				defer subWG.Done()
-				ap := airplay.NewCompanion(cfg, logger)
-				if err := ap.Start(subCtx); err != nil {
-					logger.Warn("airplay companion stopped with error", "err", err)
-				}
-			}()
+			if _, binPath := pm.FindInstalled("airplay"); binPath != "" {
+				subWG.Add(1)
+				go func(bin string) {
+					defer subWG.Done()
+					cmd := exec.CommandContext(subCtx, bin, "-config", cfgPath)
+					cmd.Stdout = os.Stdout
+					cmd.Stderr = os.Stderr
+					if err := cmd.Run(); err != nil && subCtx.Err() == nil {
+						logger.Warn("airplay plugin stopped with error", "err", err)
+					}
+				}(binPath)
+			} else {
+				logger.Info("airplay plugin enabled in config but not installed on disk")
+			}
 		}
 	}
 	defer func() {
@@ -388,6 +376,19 @@ func main() {
 		} else if len(addrList) > 1 {
 			addrLine = fmt.Sprintf("%s (+%d)", addrList[0], len(addrList)-1)
 		}
+		trayRenderers := []string{"MPV"}
+		trayProtocols := []string{"DLNA"}
+		var trayParallel []string
+		for _, mf := range pm.ListInstalled() {
+			if mf.Type == "renderer" {
+				trayRenderers = append(trayRenderers, mf.Title)
+			} else if mf.Type == "protocol" {
+				trayProtocols = append(trayProtocols, mf.Title)
+				if mf.SupportsParallel {
+					trayParallel = append(trayParallel, mf.Title)
+				}
+			}
+		}
 		return trayMenuState{
 			HeaderTitle:       fmt.Sprintf("%s v%s", cfg.DLNAFriendlyName, server.Version),
 			AddrLine:          addrLine,
@@ -395,11 +396,11 @@ func main() {
 			Language:          cfg.Language,
 			IsEN:              cfg.Language == "en_US",
 			ActiveRenderer:    cfg.MacastRenderer,
-			Renderers:         availableRenderersForOS(),
+			Renderers:         trayRenderers,
 			ActiveProtocol:    cfg.MacastProtocol,
-			Protocols:         []string{"DLNA", "哔哩哔哩投屏（Bilibili 投屏）", "AirPlay 投屏（镜像与视频）"},
+			Protocols:         trayProtocols,
 			ExtraProtocols:    slices.Clone(cfg.ExtraProtocols),
-			ParallelProtocols: []string{"哔哩哔哩投屏（Bilibili 投屏）", "AirPlay 投屏（镜像与视频）"},
+			ParallelProtocols: trayParallel,
 			PlayerPosition:    cfg.PlayerPosition,
 			PlayerSize:        cfg.PlayerSize,
 			PlayerHW:          cfg.PlayerHW != 0,

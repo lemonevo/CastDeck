@@ -1,17 +1,24 @@
 package server
 
 import (
+	"archive/tar"
 	"bytes"
+	"compress/gzip"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
 	"castdeck/internal/config"
+	"castdeck/internal/pluginmgr"
 	"castdeck/internal/renderer"
 	"castdeck/internal/state"
 )
@@ -139,8 +146,79 @@ func TestRemoteAPIAuthAndPlaybackControl(t *testing.T) {
 	}
 }
 
+func setupTestPluginManager(t *testing.T, srv *Server) *pluginmgr.Manager {
+	t.Helper()
+	repoDir := t.TempDir()
+	binName := "castdeck-plugin-bilibili"
+	if runtime.GOOS == "windows" {
+		binName += ".exe"
+	}
+
+	// Build a valid .tar.gz archive containing a mock plugin binary.
+	var buf bytes.Buffer
+	gzw := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gzw)
+	payload := []byte("#!/bin/sh\necho ok\n")
+	if err := tw.WriteHeader(&tar.Header{
+		Name: binName,
+		Mode: 0o755,
+		Size: int64(len(payload)),
+	}); err != nil {
+		t.Fatalf("tar header: %v", err)
+	}
+	if _, err := tw.Write(payload); err != nil {
+		t.Fatalf("tar write: %v", err)
+	}
+	_ = tw.Close()
+	_ = gzw.Close()
+
+	archivePath := filepath.Join(repoDir, "castdeck-plugin-bilibili.tar.gz")
+	if err := os.WriteFile(archivePath, buf.Bytes(), 0o644); err != nil {
+		t.Fatalf("write archive: %v", err)
+	}
+	sum := sha256.Sum256(buf.Bytes())
+
+	archiveURL := (&url.URL{Scheme: "file", Path: filepath.ToSlash(archivePath)}).String()
+	cat := pluginmgr.Catalog{
+		SchemaVersion: 1,
+		Plugins: []pluginmgr.PluginEntry{
+			{
+				ID:               "bilibili",
+				Type:             "protocol",
+				Title:            "哔哩哔哩投屏（Bilibili 投屏）",
+				Version:          "v0.34",
+				Platform:         "darwin,win32,linux",
+				Author:           "lemonevo",
+				Desc:             "B 站弹幕投屏扩展协议",
+				SupportsParallel: true,
+				Assets: map[string]pluginmgr.Asset{
+					runtime.GOOS + "/" + runtime.GOARCH: {
+						URL:    archiveURL,
+						SHA256: hex.EncodeToString(sum[:]),
+						Binary: binName,
+						Size:   int64(buf.Len()),
+					},
+				},
+			},
+		},
+	}
+	catBytes, err := json.Marshal(cat)
+	if err != nil {
+		t.Fatalf("marshal catalog: %v", err)
+	}
+	catPath := filepath.Join(repoDir, "index.json")
+	if err := os.WriteFile(catPath, catBytes, 0o644); err != nil {
+		t.Fatalf("write catalog: %v", err)
+	}
+	catURL := (&url.URL{Scheme: "file", Path: filepath.ToSlash(catPath)}).String()
+	pm := pluginmgr.New(t.TempDir(), catURL)
+	srv.SetPluginManager(pm)
+	return pm
+}
+
 func TestPluginEndpointsAndUnescapedLaunchParam(t *testing.T) {
 	srv, _, cfgPath := newTestServer(t)
+	setupTestPluginManager(t, srv)
 	srv.cfg.Extra["AirPlay_DeviceName"] = "CastDeck <客厅 & 卧室>"
 	h := srv.Handler()
 
@@ -160,7 +238,7 @@ func TestPluginEndpointsAndUnescapedLaunchParam(t *testing.T) {
 		t.Fatalf("unexpected HTML-escaped characters in launch-param: %s", bodyLP)
 	}
 
-	// plugin-info returns built-in components
+	// plugin-info returns only the 2 core built-in components (MPV + DLNA) initially
 	reqPI := httptest.NewRequest(http.MethodGet, "/api?query=plugin-info", nil)
 	reqPI.RemoteAddr = "127.0.0.1:54321"
 	recPI := httptest.NewRecorder()
@@ -168,11 +246,11 @@ func TestPluginEndpointsAndUnescapedLaunchParam(t *testing.T) {
 	var piResp struct {
 		Plugins []map[string]any `json:"plugins"`
 	}
-	if err := json.Unmarshal(recPI.Body.Bytes(), &piResp); err != nil || len(piResp.Plugins) < 4 {
-		t.Fatalf("expected >=4 built-in components, got err=%v body=%s", err, recPI.Body.String())
+	if err := json.Unmarshal(recPI.Body.Bytes(), &piResp); err != nil || len(piResp.Plugins) != 2 {
+		t.Fatalf("expected 2 core components initially, got err=%v body=%s", err, recPI.Body.String())
 	}
 
-	// plugin-repo returns embedded info.json plugins
+	// plugin-repo fetches the remote catalog from file:// URL
 	reqPR := httptest.NewRequest(http.MethodGet, "/api?query=plugin-repo", nil)
 	reqPR.RemoteAddr = "127.0.0.1:54321"
 	recPR := httptest.NewRecorder()
@@ -194,7 +272,7 @@ func TestPluginEndpointsAndUnescapedLaunchParam(t *testing.T) {
 	var session map[string]string
 	_ = json.Unmarshal(recSess.Body.Bytes(), &session)
 
-	form := url.Values{"activate-plugin": {`{"type":"protocol","title":"AirPlay 投屏（镜像与视频）"}`}}
+	form := url.Values{"activate-plugin": {`{"type":"protocol","title":"DLNA"}`}}
 	reqAct := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(form.Encode()))
 	reqAct.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	reqAct.Header.Set(localHeaderCSRF, session["csrf_token"])
@@ -205,7 +283,7 @@ func TestPluginEndpointsAndUnescapedLaunchParam(t *testing.T) {
 		t.Fatalf("expected 200 for activate-plugin, got %d", recAct.Code)
 	}
 	loaded, err := config.Load(cfgPath)
-	if err != nil || loaded.MacastProtocol != "AirPlay 投屏（镜像与视频）" {
+	if err != nil || loaded.MacastProtocol != "DLNA" {
 		t.Fatalf("expected persisted MacastProtocol, got %+v (err=%v)", loaded, err)
 	}
 }
@@ -310,5 +388,72 @@ func TestNVAListenerRewritesProtocolHandshake(t *testing.T) {
 				t.Fatalf("unexpected NVA handshake response: %q", resp)
 			}
 		})
+	}
+}
+
+func TestPluginInstallRemoveAndAutoLocale(t *testing.T) {
+	srv, _, cfgPath := newTestServer(t)
+	pm := setupTestPluginManager(t, srv)
+	h := srv.Handler()
+
+	// auto language should return empty locale so browser navigator.language takes effect
+	reqInfo := httptest.NewRequest(http.MethodGet, "/api?query=plugin-info", nil)
+	reqInfo.RemoteAddr = "127.0.0.1:54321"
+	recInfo := httptest.NewRecorder()
+	h.ServeHTTP(recInfo, reqInfo)
+	var info struct {
+		Language         string   `json:"language"`
+		Locale           string   `json:"locale"`
+		InstalledPlugins []string `json:"installed_plugins"`
+	}
+	if err := json.Unmarshal(recInfo.Body.Bytes(), &info); err != nil {
+		t.Fatalf("unmarshal plugin-info: %v", err)
+	}
+	if info.Language != "auto" || info.Locale != "" || len(info.InstalledPlugins) != 0 {
+		t.Fatalf("unexpected initial plugin-info: %+v", info)
+	}
+
+	// Fetch CSRF token
+	reqSess := httptest.NewRequest(http.MethodGet, "/api?query=session", nil)
+	reqSess.RemoteAddr = "127.0.0.1:54321"
+	recSess := httptest.NewRecorder()
+	h.ServeHTTP(recSess, reqSess)
+	var sess map[string]string
+	_ = json.Unmarshal(recSess.Body.Bytes(), &sess)
+
+	postForm := func(key, val string) *httptest.ResponseRecorder {
+		form := url.Values{key: {val}}
+		req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set(localHeaderCSRF, sess["csrf_token"])
+		req.RemoteAddr = "127.0.0.1:54321"
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+
+	bili := "哔哩哔哩投屏（Bilibili 投屏）"
+	recInst := postForm("install-plugin", `{"id":"bilibili","title":"`+bili+`"}`)
+	if recInst.Code != http.StatusOK || !strings.Contains(recInst.Body.String(), bili) {
+		t.Fatalf("install-plugin failed: %d %s", recInst.Code, recInst.Body.String())
+	}
+	// Verify binary was actually extracted to disk.
+	if m, binPath := pm.FindInstalled("bilibili"); m == nil || binPath == "" {
+		t.Fatalf("expected installed binary on disk, got manifest=%v path=%q", m, binPath)
+	}
+
+	// Activate then remove should reset protocol to DLNA, delete files from disk, and clear InstalledPlugins
+	_ = postForm("activate-plugin", `{"type":"protocol","title":"`+bili+`"}`)
+	recRm := postForm("remove-plugin", `{"id":"bilibili","title":"`+bili+`"}`)
+	if recRm.Code != http.StatusOK || !strings.Contains(recRm.Body.String(), `"active_protocol": "DLNA"`) {
+		t.Fatalf("remove-plugin failed: %d %s", recRm.Code, recRm.Body.String())
+	}
+	if _, err := os.Stat(filepath.Join(pm.PluginsDir(), "bilibili")); !os.IsNotExist(err) {
+		t.Fatalf("expected plugin directory deleted from disk, stat err=%v", err)
+	}
+
+	loaded, err := config.Load(cfgPath)
+	if err != nil || loaded.MacastProtocol != "DLNA" || len(loaded.InstalledPlugins) != 0 {
+		t.Fatalf("expected clean persisted config after remove, got %+v (err=%v)", loaded, err)
 	}
 }

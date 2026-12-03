@@ -1,0 +1,192 @@
+{
+  "schema_version": 1,
+  "updated_at": "2026-12-03T02:45:52Z",
+  "plugins": [
+    {
+      "id": "bilibili",
+      "type": "protocol",
+      "title": "哔哩哔哩投屏（Bilibili 投屏）",
+      "version": "v0.34",
+      "platform": "darwin,win32,linux",
+      "author": "lemonevo",
+      "desc": "B 站弹幕投屏扩展协议（独立插件，支持弹幕、倍速与 1080P）",
+      "desc_en": "Bilibili danmaku casting protocol plugin (danmaku, playback speed, 1080P)",
+      "supports_parallel": true,
+      "assets": {
+        "darwin/arm64": {
+          "url": "https://github.com/lemonevo/CastDeck/releases/latest/download/castdeck-plugin-bilibili-darwin-arm64.tar.gz",
+          "binary": "castdeck-plugin-bilibili"
+        },
+        "darwin/amd64": {
+          "url": "https://github.com/lemonevo/CastDeck/releases/latest/download/castdeck-plugin-bilibili-darwin-amd64.tar.gz",
+          "binary": "castdeck-plugin-bilibili"
+        },
+        "windows/amd64": {
+          "url": "https://github.com/lemonevo/CastDeck/releases/latest/download/castdeck-plugin-bilibili-windows-amd64.tar.gz",
+          "binary": "castdeck-plugin-bilibili.exe"
+        },
+        "linux/amd64": {
+          "url": "https://github.com/lemonevo/CastDeck/releases/latest/download/castdeck-plugin-bilibili-linux-amd64.tar.gz",
+          "binary": "castdeck-plugin-bilibili"
+        },
+        "linux/arm64": {
+          "url": "https://github.com/lemonevo/CastDeck/releases/latest/download/castdeck-plugin-bilibili-linux-arm64.tar.gz",
+          "binary": "castdeck-plugin-bilibili"
+        }
+      }
+    },
+    {
+      "id": "airplay",
+      "type": "protocol",
+      "title": "AirPlay 投屏（镜像与视频）",
+      "version": "v0.32",
+      "platform": "darwin,win32,linux",
+      "author": "lemonevo",
+      "desc": "AirPlay 隔空播放扩展协议（独立插件，内置 UxPlay 辅助组件，卸载后完全释放空间）",
+      "desc_en": "AirPlay mirroring & video protocol plugin (bundles UxPlay helper; uninstalling frees disk space)",
+      "supports_parallel": true,
+      "assets": {
+        "darwin/arm64": {
+          "url": "https://github.com/lemonevo/CastDeck/releases/latest/download/castdeck-plugin-airplay-darwin-arm64.tar.gz",
+          "binary": "castdeck-plugin-airplay"
+        },
+        "darwin/amd64": {
+          "url": "https://github.com/lemonevo/CastDeck/releases/latest/download/castdeck-plugin-airplay-darwin-amd64.tar.gz",
+          "binary": "castdeck-plugin-airplay"
+        },
+        "windows/amd64": {
+          "url": "https://github.com/lemonevo/CastDeck/releases/latest/download/castdeck-plugin-airplay-windows-amd64.tar.gz",
+          "binary": "castdeck-plugin-airplay.exe"
+        },
+        "linux/amd64": {
+          "url": "https://github.com/lemonevo/CastDeck/releases/latest/download/castdeck-plugin-airplay-linux-amd64.tar.gz",
+          "binary": "castdeck-plugin-airplay"
+        },
+        "linux/arm64": {
+          "url": "https://github.com/lemonevo/CastDeck/releases/latest/download/castdeck-plugin-airplay-linux-arm64.tar.gz",
+          "binary": "castdeck-plugin-airplay"
+        }
+      }
+    },
+    {
+      "id": "iina",
+      "type": "renderer",
+      "title": "IINA 播放器（IINA Renderer）",
+      "version": "v0.32",
+      "platform": "darwin",
+      "author": "lemonevo",
+      "desc": "用 IINA 播放。IINA 基于 mpv，体验与内置 MPV 渲染器相近。",
+      "desc_en": "Use IINA on macOS as the external player renderer.",
+      "assets": {
+        "darwin/arm64": {
+          "url": "https://github.com/lemonevo/CastDeck/releases/latest/download/castdeck-plugin-iina-darwin-arm64.tar.gz",
+          "binary": "castdeck-plugin-iina"
+        },
+        "darwin/amd64": {
+          "url": "https://github.com/lemonevo/CastDeck/releases/latest/download/castdeck-plugin-iina-darwin-amd64.tar.gz",
+          "binary": "castdeck-plugin-iina"
+        }
+      }
+    },
+    {
+      "id": "potplayer",
+      "type": "renderer",
+      "title": "PotPlayer 播放器（PotPlayer Renderer）",
+      "version": "v0.4",
+      "platform": "win32",
+      "author": "lemonevo",
+      "desc": "用 PotPlayer 播放视频，适用于 Windows 平台。",
+      "desc_en": "Use PotPlayer on Windows as the external player renderer.",
+      "assets": {
+        "windows/amd64": {
+          "url": "https://github.com/lemonevo/CastDeck/releases/latest/download/castdeck-plugin-potplayer-windows-amd64.tar.gz",
+          "binary": "castdeck-plugin-potplayer.exe"
+        }
+      }
+    },
+    {
+      "id": "live",
+      "type": "renderer",
+      "title": "直播播放器（Live Renderer）",
+      "version": "v0.3",
+      "platform": "win32,darwin,linux",
+      "author": "lemonevo",
+      "desc": "基于 MPV 的直播流渲染器，适合观看电视直播。",
+      "desc_en": "MPV-based live streaming renderer for IPTV and live channels.",
+      "assets": {
+        "darwin/arm64": {
+          "url": "https://github.com/lemonevo/CastDeck/releases/latest/download/castdeck-plugin-live-darwin-arm64.tar.gz",
+          "binary": "castdeck-plugin-live"
+        },
+        "darwin/amd64": {
+          "url": "https://github.com/lemonevo/CastDeck/releases/latest/download/castdeck-plugin-live-darwin-amd64.tar.gz",
+          "binary": "castdeck-plugin-live"
+        },
+        "windows/amd64": {
+          "url": "https://github.com/lemonevo/CastDeck/releases/latest/download/castdeck-plugin-live-windows-amd64.tar.gz",
+          "binary": "castdeck-plugin-live.exe"
+        },
+        "linux/amd64": {
+          "url": "https://github.com/lemonevo/CastDeck/releases/latest/download/castdeck-plugin-live-linux-amd64.tar.gz",
+          "binary": "castdeck-plugin-live"
+        },
+        "linux/arm64": {
+          "url": "https://github.com/lemonevo/CastDeck/releases/latest/download/castdeck-plugin-live-linux-arm64.tar.gz",
+          "binary": "castdeck-plugin-live"
+        }
+      }
+    },
+    {
+      "id": "web",
+      "type": "renderer",
+      "title": "网页播放器（Web Renderer）",
+      "version": "v0.2",
+      "platform": "darwin,linux,win32",
+      "author": "lemonevo",
+      "desc": "用网页浏览器作为 DLNA 播放端，可下载媒体文件或播放 m3u8 链接。",
+      "desc_en": "Browser-based DLNA playback and m3u8 stream viewer.",
+      "assets": {
+        "darwin/arm64": {
+          "url": "https://github.com/lemonevo/CastDeck/releases/latest/download/castdeck-plugin-web-darwin-arm64.tar.gz",
+          "binary": "castdeck-plugin-web"
+        },
+        "darwin/amd64": {
+          "url": "https://github.com/lemonevo/CastDeck/releases/latest/download/castdeck-plugin-web-darwin-amd64.tar.gz",
+          "binary": "castdeck-plugin-web"
+        },
+        "windows/amd64": {
+          "url": "https://github.com/lemonevo/CastDeck/releases/latest/download/castdeck-plugin-web-windows-amd64.tar.gz",
+          "binary": "castdeck-plugin-web.exe"
+        },
+        "linux/amd64": {
+          "url": "https://github.com/lemonevo/CastDeck/releases/latest/download/castdeck-plugin-web-linux-amd64.tar.gz",
+          "binary": "castdeck-plugin-web"
+        },
+        "linux/arm64": {
+          "url": "https://github.com/lemonevo/CastDeck/releases/latest/download/castdeck-plugin-web-linux-arm64.tar.gz",
+          "binary": "castdeck-plugin-web"
+        }
+      }
+    },
+    {
+      "id": "pifm",
+      "type": "renderer",
+      "title": "树莓派 FM 发射（PIFMRDS Renderer）",
+      "version": "v0.2",
+      "platform": "linux",
+      "author": "lemonevo",
+      "desc": "树莓派 FM 音频发射渲染器，仅支持 Linux。",
+      "desc_en": "Raspberry Pi FM radio transmitter renderer (Linux only).",
+      "assets": {
+        "linux/amd64": {
+          "url": "https://github.com/lemonevo/CastDeck/releases/latest/download/castdeck-plugin-pifm-linux-amd64.tar.gz",
+          "binary": "castdeck-plugin-pifm"
+        },
+        "linux/arm64": {
+          "url": "https://github.com/lemonevo/CastDeck/releases/latest/download/castdeck-plugin-pifm-linux-arm64.tar.gz",
+          "binary": "castdeck-plugin-pifm"
+        }
+      }
+    }
+  ]
+}

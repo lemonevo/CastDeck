@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"castdeck/internal/config"
+	"castdeck/internal/pluginmgr"
 	"castdeck/internal/protocol"
 	"castdeck/internal/renderer"
 	"castdeck/internal/state"
@@ -46,6 +47,7 @@ type Server struct {
 	renderer  renderer.Renderer
 	protocols []protocol.HTTPProtocol
 	logger    *slog.Logger
+	pluginMgr *pluginmgr.Manager
 
 	settingsPage      []byte
 	remotePage        []byte
@@ -74,6 +76,20 @@ func (s *Server) notifySettingsChanged() {
 }
 
 // New constructs a Server wired to the shared config, state store, and renderer.
+// SetPluginManager attaches a shared remote plugin manager to the server.
+func (s *Server) SetPluginManager(pm *pluginmgr.Manager) {
+	s.mu.Lock()
+	s.pluginMgr = pm
+	s.mu.Unlock()
+}
+
+func (s *Server) getPluginManager() *pluginmgr.Manager {
+	s.mu.RLock()
+	pm := s.pluginMgr
+	s.mu.RUnlock()
+	return pm
+}
+
 func New(
 	cfg *config.Settings,
 	cfgPath string,
@@ -85,6 +101,12 @@ func New(
 	if logger == nil {
 		logger = slog.Default()
 	}
+	cfgDir := filepath.Dir(cfgPath)
+	if cfgPath == "" {
+		if d, err := config.DefaultConfigDir(); err == nil {
+			cfgDir = d
+		}
+	}
 	return &Server{
 		cfg:          cfg,
 		cfgPath:      cfgPath,
@@ -92,6 +114,7 @@ func New(
 		renderer:     r,
 		protocols:    protocols,
 		logger:       logger,
+		pluginMgr:    pluginmgr.New(cfgDir, cfg.PluginRepoURL),
 		settingsPage: readEmbeddedWebFile("settings_rtx.html"),
 		remotePage:   readEmbeddedWebFile("remote.html"),
 		csrfToken:    newCSRFToken(),
@@ -251,7 +274,7 @@ func (s *Server) handleLocalSettingsPost(w http.ResponseWriter, r *http.Request)
 			}
 		}
 		s.notifySettingsChanged()
-		writeJSON(w, http.StatusOK, map[string]any{"code": 0, "message": "success", "language": lang, "locale": lang})
+		writeJSON(w, http.StatusOK, map[string]any{"code": 0, "message": "success", "language": lang, "locale": resolveServerLocale(lang)})
 		return
 	}
 
@@ -287,6 +310,101 @@ func (s *Server) handleLocalSettingsPost(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
+	if r.Form.Has("install-plugin") {
+		var req struct {
+			ID    string `json:"id"`
+			Title string `json:"title"`
+		}
+		if err := json.Unmarshal([]byte(r.FormValue("install-plugin")), &req); err != nil {
+			writeJSON(w, http.StatusOK, map[string]any{"code": 1, "message": "Invalid plugin payload"})
+			return
+		}
+		target := strings.TrimSpace(req.ID)
+		if target == "" {
+			target = strings.TrimSpace(req.Title)
+		}
+		if target == "" {
+			writeJSON(w, http.StatusOK, map[string]any{"code": 1, "message": "Missing plugin id"})
+			return
+		}
+		pm := s.getPluginManager()
+		mf, err := pm.Install(r.Context(), target)
+		if err != nil {
+			writeJSON(w, http.StatusOK, map[string]any{"code": 1, "message": err.Error()})
+			return
+		}
+		s.mu.Lock()
+		if !slices.Contains(s.cfg.InstalledPlugins, mf.Title) {
+			s.cfg.InstalledPlugins = append(s.cfg.InstalledPlugins, mf.Title)
+		}
+		cfgCopy := *s.cfg
+		cfgPath := s.cfgPath
+		s.mu.Unlock()
+		if cfgPath != "" {
+			_ = config.Save(cfgPath, &cfgCopy)
+		}
+		s.notifySettingsChanged()
+		writeJSON(w, http.StatusOK, map[string]any{
+			"code":    0,
+			"message": "success",
+			"plugin":  mf,
+		})
+		return
+	}
+
+	if r.Form.Has("remove-plugin") {
+		var req struct {
+			ID    string `json:"id"`
+			Title string `json:"title"`
+		}
+		if err := json.Unmarshal([]byte(r.FormValue("remove-plugin")), &req); err != nil {
+			writeJSON(w, http.StatusOK, map[string]any{"code": 1, "message": "Invalid plugin payload"})
+			return
+		}
+		target := strings.TrimSpace(req.ID)
+		if target == "" {
+			target = strings.TrimSpace(req.Title)
+		}
+		if isCoreComponent(target) || isCoreComponent(req.Title) {
+			writeJSON(w, http.StatusOK, map[string]any{"code": 1, "message": "Core components cannot be removed"})
+			return
+		}
+		pm := s.getPluginManager()
+		mf, _ := pm.FindInstalled(target)
+		title := strings.TrimSpace(req.Title)
+		if mf != nil {
+			title = mf.Title
+		}
+		if err := pm.Uninstall(target); err != nil {
+			writeJSON(w, http.StatusOK, map[string]any{"code": 1, "message": err.Error()})
+			return
+		}
+		s.mu.Lock()
+		s.cfg.InstalledPlugins = slices.DeleteFunc(s.cfg.InstalledPlugins, func(x string) bool { return x == title || x == target })
+		s.cfg.ExtraProtocols = slices.DeleteFunc(s.cfg.ExtraProtocols, func(x string) bool { return x == title || x == target })
+		if s.cfg.MacastRenderer == title || s.cfg.MacastRenderer == target {
+			s.cfg.MacastRenderer = "MPV"
+		}
+		if s.cfg.MacastProtocol == title || s.cfg.MacastProtocol == target {
+			s.cfg.MacastProtocol = "DLNA"
+		}
+		cfgCopy := *s.cfg
+		cfgPath := s.cfgPath
+		s.mu.Unlock()
+		if cfgPath != "" {
+			_ = config.Save(cfgPath, &cfgCopy)
+		}
+		s.notifySettingsChanged()
+		writeJSON(w, http.StatusOK, map[string]any{
+			"code":            0,
+			"message":         "success",
+			"extra_protocols": cfgCopy.ExtraProtocols,
+			"active_renderer": cfgCopy.MacastRenderer,
+			"active_protocol": cfgCopy.MacastProtocol,
+		})
+		return
+	}
+
 	if r.Form.Has("activate-plugin") {
 		var req struct {
 			Type  string `json:"type"`
@@ -298,6 +416,9 @@ func (s *Server) handleLocalSettingsPost(w http.ResponseWriter, r *http.Request)
 		}
 		title := strings.TrimSpace(req.Title)
 		s.mu.Lock()
+		if !isCoreComponent(title) && !slices.Contains(s.cfg.InstalledPlugins, title) {
+			s.cfg.InstalledPlugins = append(s.cfg.InstalledPlugins, title)
+		}
 		if strings.TrimSpace(req.Type) == "protocol" {
 			s.cfg.MacastProtocol = title
 		} else {
@@ -390,21 +511,25 @@ func (s *Server) handleAPI(w http.ResponseWriter, r *http.Request) {
 		if s.cfg.RemoteControl == 1 {
 			pin = s.cfg.EnsureRemotePin()
 		}
+		pm := s.getPluginManager()
 		writeJSON(w, http.StatusOK, map[string]any{
 			"platform":        config.PlatformName(),
+			"target":          pluginmgr.TargetKey(),
 			"version":         Version,
 			"language":        s.cfg.Language,
-			"locale":          s.cfg.Language,
-			"active_renderer": s.renderer.Name(),
+			"locale":          resolveServerLocale(s.cfg.Language),
+			"active_renderer": s.cfg.MacastRenderer,
 			"active_protocol": s.cfg.MacastProtocol,
 			"extra_protocols": s.cfg.ExtraProtocols,
+			"plugin_repo_url": pm.CatalogURL(),
+			"plugins_dir":     pm.PluginsDir(),
 			"remote_enabled":  s.cfg.RemoteControl == 1,
 			"remote_pin":      pin,
 			"remote_urls":     remoteURLs,
-			"plugins":         s.builtInComponents(),
+			"plugins":         s.installedComponents(),
 		})
 	case "plugin-repo":
-		writeJSON(w, http.StatusOK, s.loadPluginRepo())
+		writeJSON(w, http.StatusOK, s.loadRemotePluginRepo(r.Context()))
 	default:
 		writeJSON(w, http.StatusOK, map[string]string{
 			"api?query=log":          "get tail logs of macast",
@@ -539,7 +664,7 @@ func extractExtraFields(all map[string]any) map[string]any {
 		"USN": {}, "CheckUpdate": {}, "StartAtLogin": {}, "MenubarIcon": {},
 		"ApplicationPort": {}, "DLNA_FriendlyName": {}, "Macast_Renderer": {},
 		"Macast_Protocol": {}, "Blocked_Interfaces": {}, "Additional_Interfaces": {},
-		"Language": {}, "Extra_Protocols": {}, "RemoteControl": {},
+		"Language": {}, "Extra_Protocols": {}, "Installed_Plugins": {}, "Plugin_Repo_URL": {}, "RemoteControl": {},
 		"RemoteControlPin": {}, "PlayerSize": {}, "PlayerPosition": {},
 		"PlayerHW": {}, "PlayerOntop": {}, "PlayerDefaultVolume": {},
 		"RTXVideoVSR": {}, "RTXVideoHDR": {},
@@ -571,110 +696,112 @@ func writeJSON(w http.ResponseWriter, status int, payload any) {
 	_ = enc.Encode(payload)
 }
 
-func (s *Server) builtInComponents() []map[string]any {
-	return []map[string]any{
-		{
-			"type":     "renderer",
-			"renderer": "MPV",
-			"title":    "MPV",
-			"version":  Version,
-			"platform": "darwin,win32,linux",
-			"author":   "CastDeck",
-			"desc":     "内置 MPV 播放器渲染器（支持 Windows RTX VSR/HDR）",
-		},
-		{
-			"type":     "renderer",
-			"renderer": "IINARenderer",
-			"title":    "IINA 播放器（IINA Renderer）",
-			"version":  "0.32",
-			"platform": "darwin",
-			"author":   "lemonevo",
-			"desc":     "用 IINA 播放。IINA 基于 mpv，体验与内置 MPV 渲染器相近。",
-		},
-		{
-			"type":     "renderer",
-			"renderer": "PotplayerRenderer",
-			"title":    "PotPlayer 播放器（PotPlayer Renderer）",
-			"version":  "0.4",
-			"platform": "win32",
-			"author":   "lemonevo",
-			"desc":     "用 PotPlayer 播放，只支持播放和停止。",
-		},
-		{
-			"type":     "renderer",
-			"renderer": "LiveRenderer",
-			"title":    "直播播放器（Live Renderer）",
-			"version":  "0.3",
-			"platform": "win32,darwin,linux",
-			"author":   "lemonevo",
-			"desc":     "基于 MPVRenderer 的直播支持，可用来观看电视直播。",
-		},
-		{
-			"type":     "renderer",
-			"renderer": "WebRenderer",
-			"title":    "网页播放器（Web Renderer）",
-			"version":  "0.2",
-			"platform": "darwin,linux,win32",
-			"author":   "lemonevo",
-			"desc":     "用网页浏览器作为 DLNA 播放端，可下载媒体文件或播放 m3u8 链接。",
-		},
-		{
-			"type":     "renderer",
-			"renderer": "PIFMRenderer",
-			"title":    "树莓派 FM 发射（PIFMRDS Renderer）",
-			"version":  "0.2",
-			"platform": "linux",
-			"author":   "lemonevo",
-			"desc":     "树莓派 FM（PIFMRDS）发射支持，仅适用于树莓派，详情见插件仓库。",
-		},
-		{
-			"type":     "protocol",
-			"protocol": "DLNA",
-			"title":    "DLNA",
-			"version":  Version,
-			"platform": "darwin,win32,linux",
-			"author":   "CastDeck",
-			"desc":     "内置 DLNA / UPnP 投屏接收协议",
-		},
-		{
-			"type":              "protocol",
-			"protocol":          "NVAProtocol",
-			"title":             "哔哩哔哩投屏（Bilibili 投屏）",
-			"version":           "0.34",
-			"platform":          "darwin,win32,linux",
-			"author":            "lemonevo",
-			"supports_parallel": true,
-			"desc":              "内置 B 站弹幕投屏协议（支持弹幕、倍速与 1080P）",
-		},
-		{
-			"type":              "protocol",
-			"protocol":          "AirPlayProtocol",
-			"title":             "AirPlay 投屏（镜像与视频）",
-			"version":           "0.32",
-			"platform":          "darwin,win32,linux",
-			"author":            "lemonevo",
-			"supports_parallel": true,
-			"desc":              "内置 AirPlay 隔空播放接收协议（基于 UxPlay）",
-		},
+func isCoreComponent(title string) bool {
+	switch strings.TrimSpace(title) {
+	case "MPV", "DLNA":
+		return true
+	default:
+		return false
 	}
 }
 
-func (s *Server) loadPluginRepo() map[string]any {
-	raw := readEmbeddedWebFile("info.json")
-	if len(raw) == 0 {
-		return map[string]any{"code": 1, "message": "plugin repo unavailable", "plugins": []any{}}
+func (s *Server) installedComponents() []map[string]any {
+	items := []map[string]any{
+		{
+			"id":       "mpv",
+			"type":     "renderer",
+			"renderer": "MPV",
+			"title":    "MPV",
+			"builtin":  true,
+			"version":  Version,
+			"platform": "darwin,win32,linux",
+			"author":   "CastDeck",
+			"desc":     "核心 MPV 播放器渲染器（支持 Windows RTX VSR/HDR）",
+		},
+		{
+			"id":       "dlna",
+			"type":     "protocol",
+			"protocol": "DLNA",
+			"title":    "DLNA",
+			"builtin":  true,
+			"version":  Version,
+			"platform": "darwin,win32,linux",
+			"author":   "CastDeck",
+			"desc":     "核心 DLNA / UPnP 投屏接收协议",
+		},
 	}
-	var parsed struct {
-		RepoURL  string           `json:"repo_url"`
-		PluginV1 []map[string]any `json:"plugin_v1"`
+	if pm := s.getPluginManager(); pm != nil {
+		for _, mf := range pm.ListInstalled() {
+			items = append(items, map[string]any{
+				"id":                mf.ID,
+				"type":              mf.Type,
+				"title":             mf.Title,
+				"builtin":           false,
+				"version":           mf.Version,
+				"platform":          mf.Platform,
+				"author":            mf.Author,
+				"desc":              mf.Desc,
+				"desc_en":           mf.DescEN,
+				"supports_parallel": mf.SupportsParallel,
+				"size_bytes":        mf.SizeBytes,
+			})
+		}
 	}
-	if err := json.Unmarshal(raw, &parsed); err != nil {
-		return map[string]any{"code": 1, "message": err.Error(), "plugins": []any{}}
+	return items
+}
+
+func (s *Server) loadRemotePluginRepo(ctx context.Context) map[string]any {
+	pm := s.getPluginManager()
+	if pm == nil {
+		return map[string]any{"code": 1, "message": "plugin manager unavailable", "plugins": []any{}}
+	}
+	cat, err := pm.FetchCatalog(ctx)
+	if err != nil {
+		return map[string]any{
+			"code":     1,
+			"message":  err.Error(),
+			"repo_url": pm.CatalogURL(),
+			"target":   pluginmgr.TargetKey(),
+			"plugins":  []any{},
+		}
+	}
+	installedIDs := map[string]bool{}
+	for _, mf := range pm.ListInstalled() {
+		installedIDs[mf.ID] = true
+	}
+	target := pluginmgr.TargetKey()
+	out := make([]map[string]any, 0, len(cat.Plugins))
+	for _, p := range cat.Plugins {
+		asset, ok := p.Assets[target]
+		out = append(out, map[string]any{
+			"id":                p.ID,
+			"type":              p.Type,
+			"title":             p.Title,
+			"version":           p.Version,
+			"platform":          p.Platform,
+			"author":            p.Author,
+			"desc":              p.Desc,
+			"desc_en":           p.DescEN,
+			"supports_parallel": p.SupportsParallel,
+			"installed":         installedIDs[p.ID],
+			"available":         ok && strings.TrimSpace(asset.URL) != "",
+			"asset_size":        asset.Size,
+		})
 	}
 	return map[string]any{
 		"code":     0,
-		"repo_url": parsed.RepoURL,
-		"plugins":  parsed.PluginV1,
+		"repo_url": pm.CatalogURL(),
+		"target":   target,
+		"plugins":  out,
+	}
+}
+
+func resolveServerLocale(lang string) string {
+	switch strings.TrimSpace(lang) {
+	case "zh_CN", "en_US":
+		return strings.TrimSpace(lang)
+	default:
+		return ""
 	}
 }
 
