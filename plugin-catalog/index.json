@@ -72,7 +72,7 @@
       "id": "iina",
       "type": "renderer",
       "title": "IINA 播放器（IINA Renderer）",
-      "version": "v0.32",
+      "version": "v0.33",
       "platform": "darwin",
       "author": "lemonevo",
       "desc": "用 IINA 播放。IINA 基于 mpv，体验与内置 MPV 渲染器相近。",
