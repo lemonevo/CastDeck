@@ -14,23 +14,23 @@
       "supports_parallel": true,
       "assets": {
         "darwin/arm64": {
-          "url": "https://github.com/lemonevo/CastDeck/releases/latest/download/castdeck-plugin-bilibili-darwin-arm64.tar.gz",
+          "url": "https://github.com/lemonevo/CastDeck-plugins/releases/latest/download/castdeck-plugin-bilibili-darwin-arm64.tar.gz",
           "binary": "castdeck-plugin-bilibili"
         },
         "darwin/amd64": {
-          "url": "https://github.com/lemonevo/CastDeck/releases/latest/download/castdeck-plugin-bilibili-darwin-amd64.tar.gz",
+          "url": "https://github.com/lemonevo/CastDeck-plugins/releases/latest/download/castdeck-plugin-bilibili-darwin-amd64.tar.gz",
           "binary": "castdeck-plugin-bilibili"
         },
         "windows/amd64": {
-          "url": "https://github.com/lemonevo/CastDeck/releases/latest/download/castdeck-plugin-bilibili-windows-amd64.tar.gz",
+          "url": "https://github.com/lemonevo/CastDeck-plugins/releases/latest/download/castdeck-plugin-bilibili-windows-amd64.tar.gz",
           "binary": "castdeck-plugin-bilibili.exe"
         },
         "linux/amd64": {
-          "url": "https://github.com/lemonevo/CastDeck/releases/latest/download/castdeck-plugin-bilibili-linux-amd64.tar.gz",
+          "url": "https://github.com/lemonevo/CastDeck-plugins/releases/latest/download/castdeck-plugin-bilibili-linux-amd64.tar.gz",
           "binary": "castdeck-plugin-bilibili"
         },
         "linux/arm64": {
-          "url": "https://github.com/lemonevo/CastDeck/releases/latest/download/castdeck-plugin-bilibili-linux-arm64.tar.gz",
+          "url": "https://github.com/lemonevo/CastDeck-plugins/releases/latest/download/castdeck-plugin-bilibili-linux-arm64.tar.gz",
           "binary": "castdeck-plugin-bilibili"
         }
       }
@@ -47,23 +47,23 @@
       "supports_parallel": true,
       "assets": {
         "darwin/arm64": {
-          "url": "https://github.com/lemonevo/CastDeck/releases/latest/download/castdeck-plugin-airplay-darwin-arm64.tar.gz",
+          "url": "https://github.com/lemonevo/CastDeck-plugins/releases/latest/download/castdeck-plugin-airplay-darwin-arm64.tar.gz",
           "binary": "castdeck-plugin-airplay"
         },
         "darwin/amd64": {
-          "url": "https://github.com/lemonevo/CastDeck/releases/latest/download/castdeck-plugin-airplay-darwin-amd64.tar.gz",
+          "url": "https://github.com/lemonevo/CastDeck-plugins/releases/latest/download/castdeck-plugin-airplay-darwin-amd64.tar.gz",
           "binary": "castdeck-plugin-airplay"
         },
         "windows/amd64": {
-          "url": "https://github.com/lemonevo/CastDeck/releases/latest/download/castdeck-plugin-airplay-windows-amd64.tar.gz",
+          "url": "https://github.com/lemonevo/CastDeck-plugins/releases/latest/download/castdeck-plugin-airplay-windows-amd64.tar.gz",
           "binary": "castdeck-plugin-airplay.exe"
         },
         "linux/amd64": {
-          "url": "https://github.com/lemonevo/CastDeck/releases/latest/download/castdeck-plugin-airplay-linux-amd64.tar.gz",
+          "url": "https://github.com/lemonevo/CastDeck-plugins/releases/latest/download/castdeck-plugin-airplay-linux-amd64.tar.gz",
           "binary": "castdeck-plugin-airplay"
         },
         "linux/arm64": {
-          "url": "https://github.com/lemonevo/CastDeck/releases/latest/download/castdeck-plugin-airplay-linux-arm64.tar.gz",
+          "url": "https://github.com/lemonevo/CastDeck-plugins/releases/latest/download/castdeck-plugin-airplay-linux-arm64.tar.gz",
           "binary": "castdeck-plugin-airplay"
         }
       }
@@ -79,11 +79,11 @@
       "desc_en": "Use IINA on macOS as the external player renderer.",
       "assets": {
         "darwin/arm64": {
-          "url": "https://github.com/lemonevo/CastDeck/releases/latest/download/castdeck-plugin-iina-darwin-arm64.tar.gz",
+          "url": "https://github.com/lemonevo/CastDeck-plugins/releases/latest/download/castdeck-plugin-iina-darwin-arm64.tar.gz",
           "binary": "castdeck-plugin-iina"
         },
         "darwin/amd64": {
-          "url": "https://github.com/lemonevo/CastDeck/releases/latest/download/castdeck-plugin-iina-darwin-amd64.tar.gz",
+          "url": "https://github.com/lemonevo/CastDeck-plugins/releases/latest/download/castdeck-plugin-iina-darwin-amd64.tar.gz",
           "binary": "castdeck-plugin-iina"
         }
       }
@@ -99,7 +99,7 @@
       "desc_en": "Use PotPlayer on Windows as the external player renderer.",
       "assets": {
         "windows/amd64": {
-          "url": "https://github.com/lemonevo/CastDeck/releases/latest/download/castdeck-plugin-potplayer-windows-amd64.tar.gz",
+          "url": "https://github.com/lemonevo/CastDeck-plugins/releases/latest/download/castdeck-plugin-potplayer-windows-amd64.tar.gz",
           "binary": "castdeck-plugin-potplayer.exe"
         }
       }
@@ -115,23 +115,23 @@
       "desc_en": "MPV-based live streaming renderer for IPTV and live channels.",
       "assets": {
         "darwin/arm64": {
-          "url": "https://github.com/lemonevo/CastDeck/releases/latest/download/castdeck-plugin-live-darwin-arm64.tar.gz",
+          "url": "https://github.com/lemonevo/CastDeck-plugins/releases/latest/download/castdeck-plugin-live-darwin-arm64.tar.gz",
           "binary": "castdeck-plugin-live"
         },
         "darwin/amd64": {
-          "url": "https://github.com/lemonevo/CastDeck/releases/latest/download/castdeck-plugin-live-darwin-amd64.tar.gz",
+          "url": "https://github.com/lemonevo/CastDeck-plugins/releases/latest/download/castdeck-plugin-live-darwin-amd64.tar.gz",
           "binary": "castdeck-plugin-live"
         },
         "windows/amd64": {
-          "url": "https://github.com/lemonevo/CastDeck/releases/latest/download/castdeck-plugin-live-windows-amd64.tar.gz",
+          "url": "https://github.com/lemonevo/CastDeck-plugins/releases/latest/download/castdeck-plugin-live-windows-amd64.tar.gz",
           "binary": "castdeck-plugin-live.exe"
         },
         "linux/amd64": {
-          "url": "https://github.com/lemonevo/CastDeck/releases/latest/download/castdeck-plugin-live-linux-amd64.tar.gz",
+          "url": "https://github.com/lemonevo/CastDeck-plugins/releases/latest/download/castdeck-plugin-live-linux-amd64.tar.gz",
           "binary": "castdeck-plugin-live"
         },
         "linux/arm64": {
-          "url": "https://github.com/lemonevo/CastDeck/releases/latest/download/castdeck-plugin-live-linux-arm64.tar.gz",
+          "url": "https://github.com/lemonevo/CastDeck-plugins/releases/latest/download/castdeck-plugin-live-linux-arm64.tar.gz",
           "binary": "castdeck-plugin-live"
         }
       }
@@ -147,23 +147,23 @@
       "desc_en": "Browser-based DLNA playback and m3u8 stream viewer.",
       "assets": {
         "darwin/arm64": {
-          "url": "https://github.com/lemonevo/CastDeck/releases/latest/download/castdeck-plugin-web-darwin-arm64.tar.gz",
+          "url": "https://github.com/lemonevo/CastDeck-plugins/releases/latest/download/castdeck-plugin-web-darwin-arm64.tar.gz",
           "binary": "castdeck-plugin-web"
         },
         "darwin/amd64": {
-          "url": "https://github.com/lemonevo/CastDeck/releases/latest/download/castdeck-plugin-web-darwin-amd64.tar.gz",
+          "url": "https://github.com/lemonevo/CastDeck-plugins/releases/latest/download/castdeck-plugin-web-darwin-amd64.tar.gz",
           "binary": "castdeck-plugin-web"
         },
         "windows/amd64": {
-          "url": "https://github.com/lemonevo/CastDeck/releases/latest/download/castdeck-plugin-web-windows-amd64.tar.gz",
+          "url": "https://github.com/lemonevo/CastDeck-plugins/releases/latest/download/castdeck-plugin-web-windows-amd64.tar.gz",
           "binary": "castdeck-plugin-web.exe"
         },
         "linux/amd64": {
-          "url": "https://github.com/lemonevo/CastDeck/releases/latest/download/castdeck-plugin-web-linux-amd64.tar.gz",
+          "url": "https://github.com/lemonevo/CastDeck-plugins/releases/latest/download/castdeck-plugin-web-linux-amd64.tar.gz",
           "binary": "castdeck-plugin-web"
         },
         "linux/arm64": {
-          "url": "https://github.com/lemonevo/CastDeck/releases/latest/download/castdeck-plugin-web-linux-arm64.tar.gz",
+          "url": "https://github.com/lemonevo/CastDeck-plugins/releases/latest/download/castdeck-plugin-web-linux-arm64.tar.gz",
           "binary": "castdeck-plugin-web"
         }
       }
@@ -179,11 +179,11 @@
       "desc_en": "Raspberry Pi FM radio transmitter renderer (Linux only).",
       "assets": {
         "linux/amd64": {
-          "url": "https://github.com/lemonevo/CastDeck/releases/latest/download/castdeck-plugin-pifm-linux-amd64.tar.gz",
+          "url": "https://github.com/lemonevo/CastDeck-plugins/releases/latest/download/castdeck-plugin-pifm-linux-amd64.tar.gz",
           "binary": "castdeck-plugin-pifm"
         },
         "linux/arm64": {
-          "url": "https://github.com/lemonevo/CastDeck/releases/latest/download/castdeck-plugin-pifm-linux-arm64.tar.gz",
+          "url": "https://github.com/lemonevo/CastDeck-plugins/releases/latest/download/castdeck-plugin-pifm-linux-arm64.tar.gz",
           "binary": "castdeck-plugin-pifm"
         }
       }

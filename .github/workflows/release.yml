@@ -52,22 +52,21 @@ jobs:
       - name: Build and install UxPlay
         run: bash scripts/ci_build_uxplay.sh /opt/homebrew
 
-      - name: Build app, plugins and DMG
+      - name: Build app and DMG
         env:
           MACAST_GO_VERSION: ${{ steps.ver.outputs.version }}
-          RELEASE_TAG: ${{ steps.ver.outputs.tag }}
         run: bash scripts/build_go.sh dist/go
 
-      - name: Collect DMG and plugin archives
+      - name: Collect DMG
         id: dmg
         run: |
           set -e
           DMG="$(ls dist/go/*.dmg | head -1)"
           echo "dmg=${DMG}" >> "$GITHUB_OUTPUT"
           echo "Found: ${DMG}"
-          shasum -a 256 "${DMG}" dist/go/plugins/*.tar.gz > dist/go/SHA256SUMS.txt || true
+          shasum -a 256 "${DMG}" > dist/go/SHA256SUMS.txt || true
 
-      - name: Upload DMG and plugins to Release
+      - name: Upload DMG to Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.ver.outputs.tag }}
@@ -75,18 +74,14 @@ jobs:
           files: |
             ${{ steps.dmg.outputs.dmg }}
             dist/go/SHA256SUMS.txt
-            dist/go/plugins/*.tar.gz
-            dist/go/plugins/index.json
           fail_on_unmatched_files: true
           draft: false
           prerelease: false
 
-      - name: Upload DMG and plugins as workflow artifact
+      - name: Upload DMG as workflow artifact
         uses: actions/upload-artifact@v4
         with:
           name: castdeck-go-release
           path: |
             ${{ steps.dmg.outputs.dmg }}
             dist/go/SHA256SUMS.txt
-            dist/go/plugins/*.tar.gz
-            dist/go/plugins/index.json

@@ -27,7 +27,7 @@ func DefaultCatalogURL() string {
 	return (&url.URL{
 		Scheme: "https",
 		Host:   "raw.githubusercontent.com",
-		Path:   "/lemonevo/CastDeck/main/plugins/index.json",
+		Path:   "/lemonevo/CastDeck-plugins/main/index.json",
 	}).String()
 }
 
