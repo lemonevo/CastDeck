@@ -79,7 +79,7 @@ jobs:
             dist/go/plugins/index.json
           fail_on_unmatched_files: true
           draft: false
-          prerelease: true
+          prerelease: false
 
       - name: Upload DMG and plugins as workflow artifact
         uses: actions/upload-artifact@v4
