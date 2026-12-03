@@ -462,6 +462,12 @@ func main() {
 				_ = openBrowserURL(u.String())
 			case "check_update":
 				go checkForUpdates()
+			case "about":
+				showTrayAlert(
+					fmt.Sprintf("CastDeck %s", server.Version),
+					"局域网媒体投屏接收端（Macast 的原生 Go 重写版），支持 DLNA、B 站 NVA 弹幕与 AirPlay。",
+					"https://github.com/lemonevo/CastDeck",
+				)
 			case "quit":
 				stop()
 			}

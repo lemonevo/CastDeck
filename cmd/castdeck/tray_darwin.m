@@ -348,35 +348,71 @@ static MacastTrayDelegate *gTrayDelegate = nil;
     [menu setAutoenablesItems:NO];
     [menu setDelegate:self];
 
+    // Top-level order: 关于 / 检查更新 / 设置 / 更多 / 投屏 / 播放 / 退出
+    [menu addItem:[self makeActionItem:(isEN ? @"About CastDeck" : @"关于 CastDeck") actionKey:@"action:about" checked:NO keyEquiv:@""]];
+    [menu addItem:[self makeActionItem:(isEN ? @"Check for Updates" : @"检查更新") actionKey:@"action:check_update" checked:NO keyEquiv:@""]];
+    [menu addItem:[self makeActionItem:(isEN ? @"Settings" : @"设置") actionKey:@"action:settings" checked:NO keyEquiv:@","]];
+
+    // 更多：状态栏图标 / 语言 / 开机自启 / 自动检查更新 / 打开配置目录 / 帮助
+    NSMenu *moreSub = [[NSMenu alloc] init];
+    NSMenu *iconSub = [[NSMenu alloc] init];
+    NSArray *iconLabels = isEN
+        ? @[@"Auto (Template)", @"Color Icon", @"Monochrome"]
+        : @[@"自动（自适应）", @"彩色图标", @"黑白模板"];
+    for (NSUInteger i = 0; i < iconLabels.count; i++) {
+        [iconSub addItem:[self makeStayOpenItem:iconLabels[i] actionKey:[NSString stringWithFormat:@"icon:%lu", (unsigned long)i] groupKey:@"icon" checked:(iconMode == (NSInteger)i)]];
+    }
+    [self normalizeStayOpenWidthsInMenu:iconSub];
+    [moreSub addItem:[self makeSubmenuItem:(isEN ? @"Menubar Icon" : @"状态栏图标") submenu:iconSub]];
+
+    NSMenu *langSub = [[NSMenu alloc] init];
+    NSString *curLang = state[@"language"] ?: @"auto";
+    [langSub addItem:[self makeStayOpenItem:(isEN ? @"Auto" : @"自动") actionKey:@"lang:auto" groupKey:@"lang" checked:[curLang isEqualToString:@"auto"]]];
+    [langSub addItem:[self makeStayOpenItem:@"简体中文" actionKey:@"lang:zh_CN" groupKey:@"lang" checked:[curLang isEqualToString:@"zh_CN"]]];
+    [langSub addItem:[self makeStayOpenItem:@"English" actionKey:@"lang:en_US" groupKey:@"lang" checked:[curLang isEqualToString:@"en_US"]]];
+    [self normalizeStayOpenWidthsInMenu:langSub];
+    [moreSub addItem:[self makeSubmenuItem:(isEN ? @"Language" : @"语言") submenu:langSub]];
+    [moreSub addItem:[NSMenuItem separatorItem]];
+
+    BOOL startAtLogin = [state[@"start_at_login"] boolValue];
+    BOOL checkUpdate = [state[@"check_update"] boolValue];
+    [moreSub addItem:[self makeStayOpenItem:(isEN ? @"Start at Login" : @"开机自启") actionKey:@"toggle:autostart" groupKey:nil checked:startAtLogin]];
+    [moreSub addItem:[self makeStayOpenItem:(isEN ? @"Check Updates Automatically" : @"自动检查更新") actionKey:@"toggle:update" groupKey:nil checked:checkUpdate]];
+    [moreSub addItem:[NSMenuItem separatorItem]];
+    [moreSub addItem:[self makeActionItem:(isEN ? @"Open Config Directory" : @"打开配置目录") actionKey:@"action:open_config" checked:NO keyEquiv:@""]];
+    [moreSub addItem:[self makeActionItem:(isEN ? @"Help" : @"帮助") actionKey:@"action:help" checked:NO keyEquiv:@""]];
+    [self normalizeStayOpenWidthsInMenu:moreSub];
+    [menu addItem:[self makeSubmenuItem:(isEN ? @"More" : @"更多") submenu:moreSub]];
+
+    // 投屏：地址 / 停止播放 / 投屏协议列表
+    NSMenu *castSub = [[NSMenu alloc] init];
+    NSArray *addrList = [state[@"addr_list"] isKindOfClass:[NSArray class]] ? state[@"addr_list"] : @[];
     if (addrLine.length > 0) {
-        NSArray *addrList = [state[@"addr_list"] isKindOfClass:[NSArray class]] ? state[@"addr_list"] : @[];
         if (addrList.count > 1) {
             NSMenu *addrSub = [[NSMenu alloc] init];
             for (NSString *entry in addrList) {
                 [addrSub addItem:[self makeActionItem:entry actionKey:[NSString stringWithFormat:@"copy:%@", entry] checked:NO keyEquiv:@""]];
             }
-            [menu addItem:[self makeSubmenuItem:addrLine submenu:addrSub]];
+            [castSub addItem:[self makeSubmenuItem:addrLine submenu:addrSub]];
         } else {
             NSMenuItem *addrItem = [[NSMenuItem alloc] initWithTitle:addrLine action:nil keyEquivalent:@""];
             [addrItem setEnabled:NO];
-            [menu addItem:addrItem];
+            [castSub addItem:addrItem];
         }
-        [menu addItem:[NSMenuItem separatorItem]];
+        [castSub addItem:[NSMenuItem separatorItem]];
     }
-
-    [menu addItem:[self makeActionItem:(isEN ? @"Stop Playback" : @"停止播放") actionKey:@"action:stop" checked:NO keyEquiv:@""]];
-    [menu addItem:[NSMenuItem separatorItem]];
-
-    NSMenu *protoSub = [[NSMenu alloc] init];
+    [castSub addItem:[self makeActionItem:(isEN ? @"Stop Playback" : @"停止播放") actionKey:@"action:stop" checked:NO keyEquiv:@""]];
+    [castSub addItem:[NSMenuItem separatorItem]];
     NSArray *protocols = [state[@"protocols"] isKindOfClass:[NSArray class]] ? state[@"protocols"] : @[@"DLNA"];
     NSArray *enabledProtos = [state[@"enabled_protocols"] isKindOfClass:[NSArray class]] ? state[@"enabled_protocols"] : @[@"DLNA"];
     for (NSString *p in protocols) {
         BOOL enabled = [enabledProtos containsObject:p];
-        [protoSub addItem:[self makeStayOpenItem:p actionKey:[NSString stringWithFormat:@"protocol:%@", p] groupKey:@"protocol" checked:enabled]];
+        [castSub addItem:[self makeStayOpenItem:p actionKey:[NSString stringWithFormat:@"protocol:%@", p] groupKey:@"protocol" checked:enabled]];
     }
-    [self normalizeStayOpenWidthsInMenu:protoSub];
-    [menu addItem:[self makeSubmenuItem:(isEN ? @"Protocols" : @"投屏协议") submenu:protoSub]];
+    [self normalizeStayOpenWidthsInMenu:castSub];
+    [menu addItem:[self makeSubmenuItem:(isEN ? @"Cast" : @"投屏") submenu:castSub]];
 
+    // 播放：渲染器 / 窗口位置 / 窗口大小 / 硬件解码 / 窗口置顶
     NSMenu *playerSub = [[NSMenu alloc] init];
     NSString *activeRenderer = state[@"active_renderer"] ?: @"MPV";
     NSArray *renderers = [state[@"renderers"] isKindOfClass:[NSArray class]] ? state[@"renderers"] : @[@"MPV"];
@@ -413,42 +449,7 @@ static MacastTrayDelegate *gTrayDelegate = nil;
     [playerSub addItem:[self makeStayOpenItem:(isEN ? @"Hardware Decoding" : @"硬件解码") actionKey:@"toggle:hw" groupKey:nil checked:hw]];
     [playerSub addItem:[self makeStayOpenItem:(isEN ? @"Always on Top" : @"窗口置顶") actionKey:@"toggle:ontop" groupKey:nil checked:ontop]];
     [self normalizeStayOpenWidthsInMenu:playerSub];
-    [menu addItem:[self makeSubmenuItem:(isEN ? @"Player" : @"播放器") submenu:playerSub]];
-
-    [menu addItem:[NSMenuItem separatorItem]];
-
-    [menu addItem:[self makeActionItem:(isEN ? @"Settings & Plugins…" : @"设置与插件…") actionKey:@"action:settings" checked:NO keyEquiv:@","]];
-
-    NSMenu *moreSub = [[NSMenu alloc] init];
-    NSMenu *iconSub = [[NSMenu alloc] init];
-    NSArray *iconLabels = isEN
-        ? @[@"Auto (Template)", @"Color Icon", @"Monochrome"]
-        : @[@"自动（自适应）", @"彩色图标", @"黑白模板"];
-    for (NSUInteger i = 0; i < iconLabels.count; i++) {
-        [iconSub addItem:[self makeStayOpenItem:iconLabels[i] actionKey:[NSString stringWithFormat:@"icon:%lu", (unsigned long)i] groupKey:@"icon" checked:(iconMode == (NSInteger)i)]];
-    }
-    [self normalizeStayOpenWidthsInMenu:iconSub];
-    [moreSub addItem:[self makeSubmenuItem:(isEN ? @"Menubar Icon" : @"状态栏图标") submenu:iconSub]];
-
-    NSMenu *langSub = [[NSMenu alloc] init];
-    NSString *curLang = state[@"language"] ?: @"auto";
-    [langSub addItem:[self makeStayOpenItem:(isEN ? @"Auto" : @"自动") actionKey:@"lang:auto" groupKey:@"lang" checked:[curLang isEqualToString:@"auto"]]];
-    [langSub addItem:[self makeStayOpenItem:@"简体中文" actionKey:@"lang:zh_CN" groupKey:@"lang" checked:[curLang isEqualToString:@"zh_CN"]]];
-    [langSub addItem:[self makeStayOpenItem:@"English" actionKey:@"lang:en_US" groupKey:@"lang" checked:[curLang isEqualToString:@"en_US"]]];
-    [self normalizeStayOpenWidthsInMenu:langSub];
-    [moreSub addItem:[self makeSubmenuItem:(isEN ? @"Language" : @"语言") submenu:langSub]];
-    [moreSub addItem:[NSMenuItem separatorItem]];
-
-    BOOL startAtLogin = [state[@"start_at_login"] boolValue];
-    BOOL checkUpdate = [state[@"check_update"] boolValue];
-    [moreSub addItem:[self makeStayOpenItem:(isEN ? @"Start at Login" : @"开机自启") actionKey:@"toggle:autostart" groupKey:nil checked:startAtLogin]];
-    [moreSub addItem:[self makeStayOpenItem:(isEN ? @"Check Updates Automatically" : @"自动检查更新") actionKey:@"toggle:update" groupKey:nil checked:checkUpdate]];
-    [moreSub addItem:[NSMenuItem separatorItem]];
-    [moreSub addItem:[self makeActionItem:(isEN ? @"Open Config Directory" : @"打开配置目录") actionKey:@"action:open_config" checked:NO keyEquiv:@""]];
-    [moreSub addItem:[self makeActionItem:(isEN ? @"Check for Updates" : @"检查更新") actionKey:@"action:check_update" checked:NO keyEquiv:@""]];
-    [moreSub addItem:[self makeActionItem:(isEN ? @"Help" : @"帮助") actionKey:@"action:help" checked:NO keyEquiv:@""]];
-    [self normalizeStayOpenWidthsInMenu:moreSub];
-    [menu addItem:[self makeSubmenuItem:(isEN ? @"More" : @"更多") submenu:moreSub]];
+    [menu addItem:[self makeSubmenuItem:(isEN ? @"Play" : @"播放") submenu:playerSub]];
 
     [menu addItem:[NSMenuItem separatorItem]];
     [menu addItem:[self makeActionItem:(isEN ? @"Quit CastDeck" : @"退出 CastDeck") actionKey:@"action:quit" checked:NO keyEquiv:@"q"]];
