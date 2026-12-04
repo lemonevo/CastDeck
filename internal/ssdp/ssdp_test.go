@@ -53,43 +53,15 @@ func TestSelectLocalIPMatchesSubnet(t *testing.T) {
 	}
 }
 
-func TestShouldJoinIface(t *testing.T) {
-	blocked := map[string]struct{}{"docker0": {}}
-	cases := []struct {
-		name string
-		ifc  net.Interface
-		want bool
-	}{
-		{"up multicast", net.Interface{Name: "wlp3s0", Flags: net.FlagUp | net.FlagMulticast}, true},
-		{"down", net.Interface{Name: "enp2s0", Flags: net.FlagMulticast}, false},
-		{"loopback", net.Interface{Name: "lo", Flags: net.FlagUp | net.FlagLoopback | net.FlagMulticast}, false},
-		{"no multicast", net.Interface{Name: "tun0", Flags: net.FlagUp}, false},
-		{"blocked", net.Interface{Name: "docker0", Flags: net.FlagUp | net.FlagMulticast}, false},
-	}
-	for _, c := range cases {
-		if got := shouldJoinIface(c.ifc, blocked); got != c.want {
-			t.Fatalf("%s: shouldJoinIface=%v want %v", c.name, got, c.want)
-		}
-	}
-}
+func TestIsDuplicate(t *testing.T) {
+	a := NewAnnouncer("u1", "srv", 1068, nil, nil)
+	remote := &net.UDPAddr{IP: net.ParseIP("192.168.31.50"), Port: 54321}
+	pkt := []byte("M-SEARCH * HTTP/1.1\r\nST: ssdp:all\r\n\r\n")
 
-func TestIsRealLAN(t *testing.T) {
-	cases := []struct {
-		ip   string
-		want bool
-	}{
-		{"192.168.31.122", true},
-		{"192.168.31.79", true},
-		{"10.59.118.44", false},  // ZeroTier / private overlay
-		{"172.17.0.1", false},    // docker0
-		{"172.18.0.1", false},    // docker bridge
-		{"192.168.122.1", false}, // libvirt virbr0
-		{"127.0.0.1", false},     // loopback
-		{"169.254.1.1", false},   // link-local
+	if a.isDuplicate(pkt, remote) {
+		t.Fatal("first M-SEARCH must not be treated as duplicate")
 	}
-	for _, c := range cases {
-		if got := isRealLAN(net.ParseIP(c.ip)); got != c.want {
-			t.Fatalf("isRealLAN(%s)=%v want %v", c.ip, got, c.want)
-		}
+	if !a.isDuplicate(pkt, remote) {
+		t.Fatal("immediate repeat M-SEARCH should be deduplicated")
 	}
 }

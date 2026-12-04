@@ -1,6 +1,7 @@
 package config
 
 import (
+	"net"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -90,4 +91,48 @@ func TestStoreConcurrentAccess(t *testing.T) {
 		}()
 	}
 	wg.Wait()
+}
+
+func TestIsVirtualInterfaceAndLANIPv4(t *testing.T) {
+	virtualCases := []struct {
+		name string
+		want bool
+	}{
+		{"en0", false},
+		{"enp2s0", false},
+		{"wlp3s0", false},
+		{"wlan0", false},
+		{"docker0", true},
+		{"br-298403a6301c", true},
+		{"virbr0", true},
+		{"ztktismfw4", true},
+		{"utun4", true},
+		{"tailscale0", true},
+		{"awdl0", true},
+		{"bridge100", true},
+	}
+	for _, c := range virtualCases {
+		if got := IsVirtualInterface(c.name); got != c.want {
+			t.Fatalf("IsVirtualInterface(%q) = %v, want %v", c.name, got, c.want)
+		}
+	}
+
+	ipCases := []struct {
+		ip   string
+		want bool
+	}{
+		{"192.168.31.122", true},
+		{"10.0.0.15", true},
+		{"172.16.1.10", true},
+		{"127.0.0.1", false},
+		{"169.254.1.1", false},
+		{"100.64.0.1", false},
+		{"198.18.0.1", false},
+		{"8.8.8.8", false},
+	}
+	for _, c := range ipCases {
+		if got := IsLANIPv4(net.ParseIP(c.ip)); got != c.want {
+			t.Fatalf("IsLANIPv4(%s) = %v, want %v", c.ip, got, c.want)
+		}
+	}
 }

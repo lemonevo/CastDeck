@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"castdeck/internal/config"
 )
 
 const (
@@ -45,8 +47,7 @@ type Announcer struct {
 	mu        sync.RWMutex
 	localNets []localIPv4
 
-	// dedup avoids answering the same M-SEARCH more than once when it is
-	// delivered on several interfaces, and dampens repeated broadcasts.
+	// dedup dampens repeated M-SEARCH bursts from the same client within 1s.
 	dedupMu sync.Mutex
 	dedup   map[string]time.Time
 }
@@ -170,60 +171,6 @@ func BuildNotifyMessage(entry ServiceEntry, localIP string, nts string) []byte {
 	return []byte(b.String())
 }
 
-// isRealLAN reports whether ip belongs to a real LAN subnet that a nearby phone
-// could reach. Container / libvirt / overlay / link-local ranges are excluded so
-// we never advertise (or reply with) an address the phone cannot open.
-func isRealLAN(ip net.IP) bool {
-	v4 := ip.To4()
-	if v4 == nil {
-		return false
-	}
-	if v4.IsLoopback() || v4.IsLinkLocalUnicast() || v4.IsUnspecified() {
-		return false
-	}
-	switch {
-	case v4[0] == 10: // 10.0.0.0/8
-		return false
-	case v4[0] == 172 && v4[1] >= 16 && v4[1] <= 31: // 172.16.0.0/12
-		return false
-	case v4[0] == 192 && v4[1] == 168 && v4[2] == 122: // libvirt default virbr0
-		return false
-	}
-	return true
-}
-
-// shouldJoinIface reports whether the SSDP announcer should include iface: it must
-// be up, non-loopback, multicast-capable, not in the block list, and carry at
-// least one real-LAN IPv4 address.
-func shouldJoinIface(iface net.Interface, blocked map[string]struct{}) bool {
-	if iface.Flags&net.FlagUp == 0 {
-		return false
-	}
-	if iface.Flags&net.FlagLoopback != 0 {
-		return false
-	}
-	if iface.Flags&net.FlagMulticast == 0 {
-		return false
-	}
-	if _, isBlocked := blocked[iface.Name]; isBlocked {
-		return false
-	}
-	return ifaceHasRealLAN(iface)
-}
-
-func ifaceHasRealLAN(iface net.Interface) bool {
-	addrs, err := iface.Addrs()
-	if err != nil {
-		return false
-	}
-	for _, addr := range addrs {
-		if ipNet, ok := addr.(*net.IPNet); ok && isRealLAN(ipNet.IP) {
-			return true
-		}
-	}
-	return false
-}
-
 // Start joins the SSDP multicast group, answers M-SEARCH requests, and broadcasts
 // periodic NOTIFYs.
 func (a *Announcer) Start(ctx context.Context) error {
@@ -234,9 +181,6 @@ func (a *Announcer) Start(ctx context.Context) error {
 		return err
 	}
 
-	// A single socket joined on the default interface is enough to RECEIVE
-	// M-SEARCH from the whole LAN (all our interfaces share one subnet), and it
-	// avoids answering the same search N times when joined on many interfaces.
 	conn, err := net.ListenMulticastUDP("udp4", nil, mcastAddr)
 	if err != nil {
 		return fmt.Errorf("listen multicast udp %s:%d: %w", MulticastAddr, MulticastPort, err)
@@ -286,17 +230,18 @@ func (a *Announcer) Start(ctx context.Context) error {
 }
 
 // isDuplicate reports whether an identical M-SEARCH from remote was already
-// handled within the last second (the OS may deliver one multicast packet once
-// per joined interface, and clients sometimes send several copies).
+// handled within the last second.
 func (a *Announcer) isDuplicate(data []byte, remote *net.UDPAddr) bool {
 	key := remote.String() + "|" + string(data)
 	now := time.Now()
 	a.dedupMu.Lock()
 	defer a.dedupMu.Unlock()
+	if a.dedup == nil {
+		a.dedup = make(map[string]time.Time)
+	}
 	if t, ok := a.dedup[key]; ok && now.Sub(t) < time.Second {
 		return true
 	}
-	// opportunistic cleanup to bound the map
 	for k, t := range a.dedup {
 		if now.Sub(t) > 2*time.Second {
 			delete(a.dedup, k)
@@ -371,7 +316,7 @@ func (a *Announcer) refreshLocalNets() {
 		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
 			continue
 		}
-		if _, isBlocked := blockedSet[iface.Name]; isBlocked {
+		if _, isBlocked := blockedSet[iface.Name]; isBlocked || config.IsVirtualInterface(iface.Name) {
 			continue
 		}
 		addrs, err := iface.Addrs()
@@ -383,7 +328,7 @@ func (a *Announcer) refreshLocalNets() {
 			if !ok || ipNet.IP == nil {
 				continue
 			}
-			if !isRealLAN(ipNet.IP) {
+			if !config.IsLANIPv4(ipNet.IP) {
 				continue
 			}
 			nets = append(nets, localIPv4{ip: ipNet.IP.To4(), mask: ipNet.Mask})
@@ -397,9 +342,7 @@ func (a *Announcer) refreshLocalNets() {
 // routeProbePort is a discard port (9) used only for source-route probing.
 const routeProbePort = 9
 
-// routeSrcFor returns the local IP the kernel would use to reach remote. This is
-// the address that is actually reachable from the client, which matters on a
-// multi-homed host: a phone on WiFi must get the WiFi IP, not the wired one.
+// routeSrcFor returns the local IP the kernel would use to reach remote.
 func routeSrcFor(remote net.IP) string {
 	c, err := net.DialUDP("udp4", nil, &net.UDPAddr{IP: remote, Port: routeProbePort})
 	if err != nil {
@@ -412,21 +355,32 @@ func routeSrcFor(remote net.IP) string {
 	return ""
 }
 
+func (a *Announcer) hasLocalIP(ipStr string) bool {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	for _, ln := range a.localNets {
+		if ln.ip.String() == ipStr {
+			return true
+		}
+	}
+	return false
+}
+
 func (a *Announcer) selectLocalIPFor(remoteIP net.IP) string {
 	v4 := remoteIP.To4()
 	if v4 == nil {
 		return ""
 	}
-	// Prefer the address the kernel routes back to the client (reachable on the
-	// interface the client is actually on).
-	if src := routeSrcFor(v4); src != "" && isRealLAN(net.ParseIP(src)) {
+	// Prefer the address the kernel routes back to the client, provided it
+	// belongs to a known non-virtual LAN interface.
+	if src := routeSrcFor(v4); src != "" && config.IsLANIPv4(net.ParseIP(src)) && a.hasLocalIP(src) {
 		return src
 	}
 	return a.selectLocalIPFromNets(v4)
 }
 
 // selectLocalIPFromNets returns a local address sharing a subnet with remoteIP,
-// falling back to the first known real-LAN address.
+// falling back to the first known LAN address.
 func (a *Announcer) selectLocalIPFromNets(remoteIP net.IP) string {
 	v4 := remoteIP.To4()
 	if v4 == nil {

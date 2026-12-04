@@ -313,6 +313,50 @@ func ListNetworkInterfaces(blocked []string) ([]NetworkInterface, error) {
 	return results, nil
 }
 
+// IsVirtualInterface reports whether ifaceName belongs to a container, VM,
+// VPN/overlay, or macOS peer-to-peer virtual interface that should be ignored
+// for LAN discovery and network-change detection.
+func IsVirtualInterface(ifaceName string) bool {
+	name := strings.ToLower(strings.TrimSpace(ifaceName))
+	if name == "" {
+		return true
+	}
+	virtualPrefixes := []string{
+		"docker", "br-", "veth", "virbr", "cni", "flannel", "podman",
+		"zt", "utun", "tun", "tap", "tailscale", "wg",
+		"vmnet", "vboxnet", "awdl", "llw", "anpi", "bridge",
+	}
+	for _, prefix := range virtualPrefixes {
+		if strings.HasPrefix(name, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// IsLANIPv4 reports whether ip is a usable RFC1918 private LAN IPv4 address
+// (10/8, 172.16/12, 192.168/16), excluding loopback, link-local, CGNAT
+// (100.64/10), and proxy fake-IP (198.18/15) ranges.
+func IsLANIPv4(ip net.IP) bool {
+	v4 := ip.To4()
+	if v4 == nil {
+		return false
+	}
+	if v4.IsLoopback() || v4.IsLinkLocalUnicast() || v4.IsLinkLocalMulticast() || v4.IsMulticast() || v4.IsUnspecified() {
+		return false
+	}
+	switch {
+	case v4[0] == 10:
+		return true
+	case v4[0] == 172 && v4[1] >= 16 && v4[1] <= 31:
+		return true
+	case v4[0] == 192 && v4[1] == 168:
+		return true
+	default:
+		return false
+	}
+}
+
 // ActiveIPv4Addresses returns all non-blocked local IPv4 addresses.
 func ActiveIPv4Addresses(blocked []string) []string {
 	ifaces, err := ListNetworkInterfaces(blocked)
@@ -325,6 +369,28 @@ func ActiveIPv4Addresses(blocked []string) []string {
 			continue
 		}
 		ips = append(ips, iface.Addresses...)
+	}
+	sort.Strings(ips)
+	return ips
+}
+
+// ActiveLANIPv4Addresses returns non-blocked, non-virtual RFC1918 LAN IPv4
+// addresses, preventing container/VPN interface churn from triggering restarts.
+func ActiveLANIPv4Addresses(blocked []string) []string {
+	ifaces, err := ListNetworkInterfaces(blocked)
+	if err != nil {
+		return nil
+	}
+	var ips []string
+	for _, iface := range ifaces {
+		if iface.Blocked || IsVirtualInterface(iface.Name) {
+			continue
+		}
+		for _, addr := range iface.Addresses {
+			if IsLANIPv4(net.ParseIP(addr)) {
+				ips = append(ips, addr)
+			}
+		}
 	}
 	sort.Strings(ips)
 	return ips

@@ -453,7 +453,7 @@ func (c *Companion) handleLine(line string, autoRecycle bool) {
 }
 
 func (c *Companion) watchNetworkChanges(ctx context.Context) {
-	last := strings.Join(config.ActiveIPv4Addresses(c.cfg.BlockedInterfaces), ",")
+	last := strings.Join(config.ActiveLANIPv4Addresses(c.cfg.BlockedInterfaces), ",")
 	ticker := time.NewTicker(networkWatchInterval)
 	defer ticker.Stop()
 	for {
@@ -461,7 +461,7 @@ func (c *Companion) watchNetworkChanges(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			curr := strings.Join(config.ActiveIPv4Addresses(c.cfg.BlockedInterfaces), ",")
+			curr := strings.Join(config.ActiveLANIPv4Addresses(c.cfg.BlockedInterfaces), ",")
 			if curr != last {
 				c.logger.Info("airplay detected LAN IP change", "from", last, "to", curr)
 				last = curr
