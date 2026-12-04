@@ -35,22 +35,26 @@ func (s *SwitchableRenderer) Swap(ctx context.Context, next Renderer) error {
 	return next.Start(ctx)
 }
 
-func (s *SwitchableRenderer) Name() string                       { return s.current().Name() }
-func (s *SwitchableRenderer) Start(ctx context.Context) error    { return s.current().Start(ctx) }
-func (s *SwitchableRenderer) Stop() error                        { return s.current().Stop() }
-func (s *SwitchableRenderer) SetMediaURL(u, st string) error     { return s.current().SetMediaURL(u, st) }
-func (s *SwitchableRenderer) SetMediaTitle(t string) error       { return s.current().SetMediaTitle(t) }
-func (s *SwitchableRenderer) Play() error                        { return s.current().Play() }
-func (s *SwitchableRenderer) Pause() error                       { return s.current().Pause() }
-func (s *SwitchableRenderer) StopPlayback() error                { return s.current().StopPlayback() }
-func (s *SwitchableRenderer) Seek(pos string) error              { return s.current().Seek(pos) }
-func (s *SwitchableRenderer) SetVolume(v int) error              { return s.current().SetVolume(v) }
-func (s *SwitchableRenderer) SetMute(m bool) error               { return s.current().SetMute(m) }
-func (s *SwitchableRenderer) SetSpeed(spd float64) error         { return s.current().SetSpeed(spd) }
-func (s *SwitchableRenderer) SetAudioFile(u string) error        { return s.current().SetAudioFile(u) }
-func (s *SwitchableRenderer) SetSubtitleFile(p, t string) error  { return s.current().SetSubtitleFile(p, t) }
-func (s *SwitchableRenderer) SetSubtitleVisible(v bool) error    { return s.current().SetSubtitleVisible(v) }
-func (s *SwitchableRenderer) ShowText(txt string, ms int) error  { return s.current().ShowText(txt, ms) }
+func (s *SwitchableRenderer) Name() string                    { return s.current().Name() }
+func (s *SwitchableRenderer) Start(ctx context.Context) error { return s.current().Start(ctx) }
+func (s *SwitchableRenderer) Stop() error                     { return s.current().Stop() }
+func (s *SwitchableRenderer) SetMediaURL(u, st string) error  { return s.current().SetMediaURL(u, st) }
+func (s *SwitchableRenderer) SetMediaTitle(t string) error    { return s.current().SetMediaTitle(t) }
+func (s *SwitchableRenderer) Play() error                     { return s.current().Play() }
+func (s *SwitchableRenderer) Pause() error                    { return s.current().Pause() }
+func (s *SwitchableRenderer) StopPlayback() error             { return s.current().StopPlayback() }
+func (s *SwitchableRenderer) Seek(pos string) error           { return s.current().Seek(pos) }
+func (s *SwitchableRenderer) SetVolume(v int) error           { return s.current().SetVolume(v) }
+func (s *SwitchableRenderer) SetMute(m bool) error            { return s.current().SetMute(m) }
+func (s *SwitchableRenderer) SetSpeed(spd float64) error      { return s.current().SetSpeed(spd) }
+func (s *SwitchableRenderer) SetAudioFile(u string) error     { return s.current().SetAudioFile(u) }
+func (s *SwitchableRenderer) SetSubtitleFile(p, t string) error {
+	return s.current().SetSubtitleFile(p, t)
+}
+func (s *SwitchableRenderer) SetSubtitleVisible(v bool) error {
+	return s.current().SetSubtitleVisible(v)
+}
+func (s *SwitchableRenderer) ShowText(txt string, ms int) error { return s.current().ShowText(txt, ms) }
 
 // ApplyLiveSettings forwards live setting updates to the current backend if supported.
 func (s *SwitchableRenderer) ApplyLiveSettings() {

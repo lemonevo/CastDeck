@@ -38,7 +38,8 @@ func main() {
 	defer stop()
 
 	store := state.NewStore(cfg.PlayerDefaultVolume)
-	r := renderer.NewIINARenderer(cfg, *cfgDir, store, logger)
+	cfgStore := config.NewStore(cfg)
+	r := renderer.NewIINARenderer(cfgStore, *cfgDir, store, logger)
 	if err := pluginrpc.ServeRenderer(ctx, r, store); err != nil {
 		logger.Error("iina plugin exited", "err", err)
 		os.Exit(1)

@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -16,6 +17,9 @@ import (
 	"castdeck/internal/config"
 	"castdeck/internal/state"
 )
+
+// iinaBundleID is IINA's macOS bundle identifier, used to activate the app.
+const iinaBundleID = "com.colliderli.iina"
 
 // IINARenderer controls macOS IINA via iina-cli and its underlying mpv JSON IPC socket.
 type IINARenderer struct {
@@ -28,13 +32,15 @@ type IINARenderer struct {
 }
 
 // NewIINARenderer creates an IINA-backed Renderer reusing MPV JSON IPC handling.
-func NewIINARenderer(cfg *config.Settings, configDir string, store *state.Store, logger *slog.Logger) *IINARenderer {
+func NewIINARenderer(cfgStore *config.Store, configDir string, store *state.Store, logger *slog.Logger) *IINARenderer {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &IINARenderer{
-		MPVRenderer: NewMPVRenderer(cfg, configDir, "iina-cli", store, logger),
+	r := &IINARenderer{
+		MPVRenderer: NewMPVRenderer(cfgStore, configDir, "iina-cli", store, logger),
 	}
+	r.onFileLoaded = r.raisePlayerWindow
+	return r
 }
 
 func (r *IINARenderer) Name() string { return "IINA" }
@@ -130,6 +136,35 @@ func BuildIINAArgs(ipcPath string, startSec int, mediaURL string) []string {
 	return args
 }
 
+// raisePlayerWindow brings the IINA window to the front so a cast is not hidden
+// behind whatever the user was doing (e.g. a browser). IINA is launched as a
+// subprocess, so macOS does not auto-activate it; `open -b <bundle>` re-activates
+// the running app without needing any accessibility permission. When the user has
+// enabled "always on top" we additionally raise the window to the floating level
+// via System Events (best effort; this path requires accessibility permission).
+func (r *IINARenderer) raisePlayerWindow() {
+	if runtime.GOOS != "darwin" {
+		return
+	}
+	_ = exec.Command("open", "-b", iinaBundleID).Start()
+	if r.settings().PlayerOntop != 1 {
+		return
+	}
+	script := `tell application "System Events"
+	if exists (process "IINA") then
+		tell process "IINA"
+			set frontmost to true
+			try
+				repeat with w in windows
+					perform action "AXRaise" of w
+				end repeat
+			end try
+		end tell
+	end if
+end tell`
+	_ = exec.Command("osascript", "-e", script).Start()
+}
+
 func (r *IINARenderer) SetMediaTitle(title string) error {
 	if strings.TrimSpace(title) == "" {
 		return nil
@@ -174,7 +209,7 @@ func (r *IINARenderer) SetMediaURL(mediaURL string, start string) error {
 	}
 
 	_ = r.StopPlayback()
-	configured, _ := r.cfg.Extra["IINA_Path"].(string)
+	configured, _ := r.settings().Extra["IINA_Path"].(string)
 	bin, err := FindIINABinary(configured)
 	if err != nil {
 		return err
@@ -186,6 +221,11 @@ func (r *IINARenderer) SetMediaURL(mediaURL string, start string) error {
 	cleanupMPVIPCPath(r.ipcPath)
 
 	args := BuildIINAArgs(r.ipcPath, startSec, mediaURL)
+	if r.settings().PlayerOntop == 1 {
+		// Keep the window above normal windows (e.g. a browser) for the whole
+		// session, matching the "always on top" setting.
+		args = append(args, "--mpv-ontop=yes")
+	}
 	cmd := exec.CommandContext(ipcCtx, bin, args...)
 	if err := cmd.Start(); err != nil {
 		cancel()

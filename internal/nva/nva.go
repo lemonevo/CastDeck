@@ -35,7 +35,7 @@ const nirvanaControlSCPD = `<?xml version="1.0" encoding="UTF-8"?>
 
 // Protocol implements the Bilibili NVA casting receiver over Go net/http + raw TCP hijack.
 type Protocol struct {
-	cfg        *config.Settings
+	cfgStore   *config.Store
 	configDir  string
 	store      *state.Store
 	renderer   renderer.Renderer
@@ -53,37 +53,37 @@ type Protocol struct {
 }
 
 type session struct {
-	proto       *Protocol
-	conn        net.Conn
-	writeMu     sync.Mutex
-	counter     uint32
-	closed      bool
+	proto             *Protocol
+	conn              net.Conn
+	writeMu           sync.Mutex
+	counter           uint32
+	closed            bool
 	danmakuOpen       bool
 	danmakuSwitchSave bool
 	danmakuCID        string
-	aid         string
-	oid         string
-	cid         string
-	epid        int
-	seasonID    int
-	roomID      int
-	accessKey   string
-	playURLType int
-	currentQn   int
-	desireQn    int
-	desireSpeed float64
-	title       string
-	titleP      string
-	qnSummary   QualitySummary
+	aid               string
+	oid               string
+	cid               string
+	epid              int
+	seasonID          int
+	roomID            int
+	accessKey         string
+	playURLType       int
+	currentQn         int
+	desireQn          int
+	desireSpeed       float64
+	title             string
+	titleP            string
+	qnSummary         QualitySummary
 }
 
 // NewProtocol creates a Bilibili NVA protocol receiver wired to state & renderer.
-func NewProtocol(cfg *config.Settings, configDir string, store *state.Store, r renderer.Renderer, logger *slog.Logger) *Protocol {
+func NewProtocol(cfgStore *config.Store, configDir string, store *state.Store, r renderer.Renderer, logger *slog.Logger) *Protocol {
 	if logger == nil {
 		logger = slog.Default()
 	}
 	p := &Protocol{
-		cfg:        cfg,
+		cfgStore:   cfgStore,
 		configDir:  configDir,
 		store:      store,
 		renderer:   r,
@@ -145,7 +145,7 @@ func (p *Protocol) handleNirvanaAction(w http.ResponseWriter, r *http.Request) {
 func (p *Protocol) handleNirvanaEvent(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case "SUBSCRIBE":
-		w.Header().Set("SID", "uuid:"+p.cfg.USN)
+		w.Header().Set("SID", "uuid:"+p.cfgStore.Get().USN)
 		w.Header().Set("TIMEOUT", "Second-1800")
 		w.WriteHeader(http.StatusOK)
 	case "UNSUBSCRIBE":
@@ -181,7 +181,7 @@ func (p *Protocol) handleNVASession(w http.ResponseWriter, r *http.Request) {
 	p.logger.Info("nva session setup", "method", method, "path", r.URL.Path,
 		"proto", r.Header.Get("X-CastDeck-NVA-Protocol"), "session", r.Header.Get("Session"), "reply", protoLine)
 	resp := fmt.Sprintf("%s\r\nSession: %s\r\nUUID: %s\r\nNvaVersion: 1\r\nContent-Length: 0\r\n\r\n",
-		protoLine, r.Header.Get("Session"), p.cfg.USN)
+		protoLine, r.Header.Get("Session"), p.cfgStore.Get().USN)
 	_, _ = rw.WriteString(resp)
 	_ = rw.Flush()
 

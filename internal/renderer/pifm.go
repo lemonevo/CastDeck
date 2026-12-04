@@ -15,9 +15,9 @@ import (
 
 // PIFMRenderer streams MP3 audio via sox into Raspberry Pi pi_fm_rds FM transmitter.
 type PIFMRenderer struct {
-	cfg    *config.Settings
-	store  *state.Store
-	logger *slog.Logger
+	cfgStore *config.Store
+	store    *state.Store
+	logger   *slog.Logger
 
 	mu     sync.Mutex
 	ctx    context.Context
@@ -28,11 +28,11 @@ type PIFMRenderer struct {
 }
 
 // NewPIFMRenderer creates a PIFMRDS-backed Renderer for Raspberry Pi Linux.
-func NewPIFMRenderer(cfg *config.Settings, store *state.Store, logger *slog.Logger) *PIFMRenderer {
+func NewPIFMRenderer(cfgStore *config.Store, store *state.Store, logger *slog.Logger) *PIFMRenderer {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &PIFMRenderer{cfg: cfg, store: store, logger: logger}
+	return &PIFMRenderer{cfgStore: cfgStore, store: store, logger: logger}
 }
 
 func (r *PIFMRenderer) Name() string { return "PIFMRDS" }
@@ -67,9 +67,11 @@ func (r *PIFMRenderer) ensureFM() (io.WriteCloser, error) {
 		return r.fmIn, nil
 	}
 	freq := "108"
-	if r.cfg != nil && r.cfg.Extra != nil {
-		if f, ok := r.cfg.Extra["PIFM_Freq"]; ok && strings.TrimSpace(fmt.Sprint(f)) != "" {
-			freq = strings.TrimSpace(fmt.Sprint(f))
+	if r.cfgStore != nil {
+		if extra := r.cfgStore.Get().Extra; extra != nil {
+			if f, ok := extra["PIFM_Freq"]; ok && strings.TrimSpace(fmt.Sprint(f)) != "" {
+				freq = strings.TrimSpace(fmt.Sprint(f))
+			}
 		}
 	}
 	ctx := r.ctx
@@ -159,11 +161,11 @@ func (r *PIFMRenderer) StopPlayback() error {
 	return nil
 }
 
-func (r *PIFMRenderer) Seek(string) error               { return nil }
-func (r *PIFMRenderer) SetVolume(int) error             { return nil }
-func (r *PIFMRenderer) SetMute(bool) error              { return nil }
-func (r *PIFMRenderer) SetSpeed(float64) error          { return nil }
-func (r *PIFMRenderer) SetAudioFile(string) error       { return nil }
+func (r *PIFMRenderer) Seek(string) error                    { return nil }
+func (r *PIFMRenderer) SetVolume(int) error                  { return nil }
+func (r *PIFMRenderer) SetMute(bool) error                   { return nil }
+func (r *PIFMRenderer) SetSpeed(float64) error               { return nil }
+func (r *PIFMRenderer) SetAudioFile(string) error            { return nil }
 func (r *PIFMRenderer) SetSubtitleFile(string, string) error { return nil }
-func (r *PIFMRenderer) SetSubtitleVisible(bool) error   { return nil }
-func (r *PIFMRenderer) ShowText(string, int) error      { return nil }
+func (r *PIFMRenderer) SetSubtitleVisible(bool) error        { return nil }
+func (r *PIFMRenderer) ShowText(string, int) error           { return nil }

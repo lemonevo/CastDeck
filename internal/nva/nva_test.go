@@ -78,7 +78,7 @@ func TestSignParamsDASHParsingAndSCPDRoute(t *testing.T) {
 
 	cfg := config.DefaultSettings()
 	store := state.NewStore(80)
-	p := NewProtocol(cfg, t.TempDir(), store, renderer.NewNoopRenderer(store, nil), nil)
+	p := NewProtocol(config.NewStore(cfg), t.TempDir(), store, renderer.NewNoopRenderer(store, nil), nil)
 	mux := http.NewServeMux()
 	p.RegisterRoutes(mux)
 
@@ -114,11 +114,11 @@ func TestDefaultCredentialsAndNirvanaControlRoutes(t *testing.T) {
 
 	cfg := config.DefaultSettings()
 	store := state.NewStore(80)
-	p := NewProtocol(cfg, t.TempDir(), store, renderer.NewNoopRenderer(store, nil), nil)
+	p := NewProtocol(config.NewStore(cfg), t.TempDir(), store, renderer.NewNoopRenderer(store, nil), nil)
 	mux := http.NewServeMux()
 	p.RegisterRoutes(mux)
 
-	req := httptest.NewRequest(http.MethodPost, "/NirvanaControl/action", strings.NewReader("<s:Envelope/>")) 
+	req := httptest.NewRequest(http.MethodPost, "/NirvanaControl/action", strings.NewReader("<s:Envelope/>"))
 	req.Header.Set("SOAPACTION", `"urn:app-bilibili-com:service:NirvanaControl:3#GetAppInfo"`)
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, req)
@@ -137,7 +137,7 @@ func TestDefaultCredentialsAndNirvanaControlRoutes(t *testing.T) {
 func TestPlaySuccessAndEpisodeSwitchBroadcast(t *testing.T) {
 	cfg := config.DefaultSettings()
 	store := state.NewStore(80)
-	p := NewProtocol(cfg, t.TempDir(), store, renderer.NewNoopRenderer(store, nil), nil)
+	p := NewProtocol(config.NewStore(cfg), t.TempDir(), store, renderer.NewNoopRenderer(store, nil), nil)
 
 	clientConn, serverConn := net.Pipe()
 	defer clientConn.Close()

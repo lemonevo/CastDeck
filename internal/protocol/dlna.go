@@ -49,7 +49,7 @@ type subscriber struct {
 
 // DLNAProtocol implements UPnP/DLNA MediaRenderer 1.0 SOAP actions & GENA events.
 type DLNAProtocol struct {
-	cfg      *config.Settings
+	cfgStore *config.Store
 	version  string
 	store    *state.Store
 	renderer renderer.Renderer
@@ -64,13 +64,13 @@ type DLNAProtocol struct {
 }
 
 // NewDLNAProtocol creates a ready-to-register DLNA MediaRenderer protocol handler.
-func NewDLNAProtocol(cfg *config.Settings, version string, store *state.Store, r renderer.Renderer, logger *slog.Logger) *DLNAProtocol {
+func NewDLNAProtocol(cfgStore *config.Store, version string, store *state.Store, r renderer.Renderer, logger *slog.Logger) *DLNAProtocol {
 	if logger == nil {
 		logger = slog.Default()
 	}
 	rawInfo, _ := upnpAssets.ReadFile("xml/SinkProtocolInfo.csv")
 	p := &DLNAProtocol{
-		cfg:              cfg,
+		cfgStore:         cfgStore,
 		version:          version,
 		store:            store,
 		renderer:         r,
@@ -147,8 +147,9 @@ func isNVAEnabled(cfg *config.Settings) bool {
 
 // BuildDescriptionXML renders the UPnP MediaRenderer device description document.
 func (p *DLNAProtocol) BuildDescriptionXML() []byte {
-	friendly := html.EscapeString(p.cfg.DLNAFriendlyName)
-	usn := html.EscapeString(p.cfg.USN)
+	cfg := p.cfgStore.Get()
+	friendly := html.EscapeString(cfg.DLNAFriendlyName)
+	usn := html.EscapeString(cfg.USN)
 	ver := html.EscapeString(p.version)
 	manufacturer := "Macast contributors"
 	modelDesc := "DLNA renderer with NVIDIA RTX Video support (Go)"
@@ -156,7 +157,7 @@ func (p *DLNAProtocol) BuildDescriptionXML() []byte {
 	modelURL := ""
 	headerExtra := ""
 	serviceExtra := ""
-	if isNVAEnabled(p.cfg) {
+	if isNVAEnabled(cfg) {
 		// Present as a Bilibili TV ("我的小电视" / "云视听小电视") so the Bilibili
 		// client recognises this receiver and offers the NVA (danmaku) casting
 		// flow, mirroring the upstream Python NVA plugin's device description.
@@ -328,7 +329,7 @@ func (p *DLNAProtocol) dispatchAction(service, action string, params map[string]
 		meta := params["CurrentURIMetaData"]
 		title := extractDIDLTitle(meta)
 		if title == "" {
-			title = p.cfg.DLNAFriendlyName
+			title = p.cfgStore.Get().DLNAFriendlyName
 		}
 		p.mu.Lock()
 		p.trackMeta = meta

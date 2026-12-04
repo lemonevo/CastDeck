@@ -14,12 +14,18 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 )
 
 const (
 	AppDirName      = "CastDeck"
 	SettingsFile    = "castdeck_setting.json"
 	DefaultLanguage = "auto"
+
+	// RuntimeLogFile is where the main process writes its runtime log. The web
+	// settings page reads this same file (see internal/server) so the "Runtime
+	// Logs" panel shows real output.
+	RuntimeLogFile = "castdeck.log"
 )
 
 // Settings mirrors CastDeck's castdeck_setting.json schema while preserving
@@ -50,6 +56,70 @@ type Settings struct {
 	RTXVideoHDR          int      `json:"RTXVideoHDR"`
 
 	Extra map[string]any `json:"-"`
+}
+
+// clone returns a shallow copy with an independent Extra map so the result can
+// be read or mutated without affecting the original. Settings contains no locks
+// (synchronization lives in Store), so a value copy is safe.
+func (s *Settings) clone() *Settings {
+	if s == nil {
+		return nil
+	}
+	cp := *s
+	cp.Extra = make(map[string]any, len(s.Extra))
+	for k, v := range s.Extra {
+		cp.Extra[k] = v
+	}
+	return &cp
+}
+
+// Store is a concurrency-safe holder for the shared Settings. A single Store is
+// shared by the main goroutine, HTTP handlers, and renderer/protocol goroutines;
+// all reads go through Get (which returns an independent snapshot) and all writes
+// go through Update/Set, so the Settings struct itself is never mutated while
+// another goroutine reads it.
+type Store struct {
+	mu  sync.RWMutex
+	cur *Settings
+}
+
+// NewStore wraps an initial Settings (defaulting when nil) in a Store.
+func NewStore(s *Settings) *Store {
+	if s == nil {
+		s = DefaultSettings()
+	}
+	return &Store{cur: s}
+}
+
+// Get returns an independent snapshot safe to read without holding any lock.
+func (st *Store) Get() *Settings {
+	if st == nil {
+		return DefaultSettings()
+	}
+	st.mu.RLock()
+	defer st.mu.RUnlock()
+	return st.cur.clone()
+}
+
+// Update applies fn to a copy of the current settings, installs it, and returns
+// the new snapshot. Callers that need to persist should pass the result to Save.
+func (st *Store) Update(fn func(*Settings)) *Settings {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	cp := st.cur.clone()
+	fn(cp)
+	st.cur = cp
+	return cp.clone()
+}
+
+// Set replaces the current settings wholesale.
+func (st *Store) Set(s *Settings) {
+	if st == nil || s == nil {
+		return
+	}
+	st.mu.Lock()
+	st.cur = s.clone()
+	st.mu.Unlock()
 }
 
 // NetworkInterface describes a local non-loopback IPv4 interface.

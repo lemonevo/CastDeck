@@ -20,9 +20,9 @@ const (
 
 // PotPlayerRenderer launches Windows PotPlayer for basic play/stop DLNA casting.
 type PotPlayerRenderer struct {
-	cfg    *config.Settings
-	store  *state.Store
-	logger *slog.Logger
+	cfgStore *config.Store
+	store    *state.Store
+	logger   *slog.Logger
 
 	mu     sync.Mutex
 	ctx    context.Context
@@ -32,11 +32,11 @@ type PotPlayerRenderer struct {
 }
 
 // NewPotPlayerRenderer creates a PotPlayer-backed Renderer.
-func NewPotPlayerRenderer(cfg *config.Settings, store *state.Store, logger *slog.Logger) *PotPlayerRenderer {
+func NewPotPlayerRenderer(cfgStore *config.Store, store *state.Store, logger *slog.Logger) *PotPlayerRenderer {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &PotPlayerRenderer{cfg: cfg, store: store, logger: logger}
+	return &PotPlayerRenderer{cfgStore: cfgStore, store: store, logger: logger}
 }
 
 func (r *PotPlayerRenderer) Name() string { return "PotPlayer" }
@@ -81,7 +81,7 @@ func (r *PotPlayerRenderer) Stop() error {
 
 func (r *PotPlayerRenderer) SetMediaURL(mediaURL string, _ string) error {
 	_ = r.StopPlayback()
-	configured, _ := r.cfg.Extra["Potplayer_Path"].(string)
+	configured, _ := r.cfgStore.Get().Extra["Potplayer_Path"].(string)
 	bin, err := FindPotPlayerBinary(configured)
 	if err != nil {
 		return err
@@ -144,13 +144,13 @@ func (r *PotPlayerRenderer) StopPlayback() error {
 	return nil
 }
 
-func (r *PotPlayerRenderer) Seek(string) error               { return nil }
-func (r *PotPlayerRenderer) SetVolume(int) error             { return nil }
-func (r *PotPlayerRenderer) SetMute(bool) error              { return nil }
-func (r *PotPlayerRenderer) SetSpeed(float64) error          { return nil }
-func (r *PotPlayerRenderer) SetAudioFile(string) error       { return nil }
-func (r *PotPlayerRenderer) SetSubtitleVisible(bool) error   { return nil }
-func (r *PotPlayerRenderer) ShowText(string, int) error      { return nil }
+func (r *PotPlayerRenderer) Seek(string) error             { return nil }
+func (r *PotPlayerRenderer) SetVolume(int) error           { return nil }
+func (r *PotPlayerRenderer) SetMute(bool) error            { return nil }
+func (r *PotPlayerRenderer) SetSpeed(float64) error        { return nil }
+func (r *PotPlayerRenderer) SetAudioFile(string) error     { return nil }
+func (r *PotPlayerRenderer) SetSubtitleVisible(bool) error { return nil }
+func (r *PotPlayerRenderer) ShowText(string, int) error    { return nil }
 func (r *PotPlayerRenderer) SetSubtitleFile(path, _ string) error {
 	r.mu.Lock()
 	r.sub = path

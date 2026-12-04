@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 
 	"castdeck/internal/config"
@@ -31,7 +32,7 @@ func newTestServer(t *testing.T) (*Server, *state.Store, string) {
 	cfg.RemoteControlPin = "123456"
 	store := state.NewStore(80)
 	rend := renderer.NewNoopRenderer(store, nil)
-	return New(cfg, cfgPath, store, rend, nil), store, cfgPath
+	return New(config.NewStore(cfg), cfgPath, store, rend, nil), store, cfgPath
 }
 
 func TestEmbeddedWebPagesAndAssets(t *testing.T) {
@@ -146,6 +147,60 @@ func TestRemoteAPIAuthAndPlaybackControl(t *testing.T) {
 	}
 }
 
+// TestConcurrentSettingsReadWrite exercises concurrent reads (launch-param,
+// plugin-info) against writes (set-language, save-launch-param) and direct store
+// mutations. It must stay race-free under `go test -race`.
+func TestConcurrentSettingsReadWrite(t *testing.T) {
+	srv, _, _ := newTestServer(t)
+	h := srv.Handler()
+
+	reqSess := httptest.NewRequest(http.MethodGet, "/api?query=session", nil)
+	reqSess.RemoteAddr = "127.0.0.1:54321"
+	recSess := httptest.NewRecorder()
+	h.ServeHTTP(recSess, reqSess)
+	var session map[string]string
+	_ = json.Unmarshal(recSess.Body.Bytes(), &session)
+
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func(n int) {
+			defer wg.Done()
+			lang := "zh_CN"
+			if n%2 == 0 {
+				lang = "en_US"
+			}
+			form := url.Values{"set-language": {lang}}
+			req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(form.Encode()))
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			req.Header.Set(localHeaderCSRF, session["csrf_token"])
+			req.RemoteAddr = "127.0.0.1:54321"
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+		}(i)
+	}
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for _, q := range []string{"launch-param", "plugin-info", "interfaces"} {
+				req := httptest.NewRequest(http.MethodGet, "/api?query="+q, nil)
+				req.RemoteAddr = "127.0.0.1:54321"
+				rec := httptest.NewRecorder()
+				h.ServeHTTP(rec, req)
+			}
+		}()
+	}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 20; i++ {
+			srv.cfgStore.Update(func(c *config.Settings) { c.PlayerDefaultVolume = 20 + i })
+		}
+	}()
+	wg.Wait()
+}
+
 func setupTestPluginManager(t *testing.T, srv *Server) *pluginmgr.Manager {
 	t.Helper()
 	repoDir := t.TempDir()
@@ -219,7 +274,7 @@ func setupTestPluginManager(t *testing.T, srv *Server) *pluginmgr.Manager {
 func TestPluginEndpointsAndUnescapedLaunchParam(t *testing.T) {
 	srv, _, cfgPath := newTestServer(t)
 	setupTestPluginManager(t, srv)
-	srv.cfg.Extra["AirPlay_DeviceName"] = "CastDeck <客厅 & 卧室>"
+	srv.cfgStore.Update(func(c *config.Settings) { c.Extra["AirPlay_DeviceName"] = "CastDeck <客厅 & 卧室>" })
 	h := srv.Handler()
 
 	// launch-param includes Extra keys and avoids HTML escaping

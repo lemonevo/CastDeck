@@ -22,12 +22,12 @@ type LiveRenderer struct {
 }
 
 // NewLiveRenderer creates a LiveRenderer backed by MPVRenderer.
-func NewLiveRenderer(cfg *config.Settings, configDir, mpvPath string, store *state.Store, logger *slog.Logger) *LiveRenderer {
+func NewLiveRenderer(cfgStore *config.Store, configDir, mpvPath string, store *state.Store, logger *slog.Logger) *LiveRenderer {
 	if logger == nil {
 		logger = slog.Default()
 	}
 	return &LiveRenderer{
-		MPVRenderer: NewMPVRenderer(cfg, configDir, mpvPath, store, logger),
+		MPVRenderer: NewMPVRenderer(cfgStore, configDir, mpvPath, store, logger),
 	}
 }
 

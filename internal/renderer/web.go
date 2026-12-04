@@ -16,24 +16,24 @@ import (
 
 // WebRenderer opens cast media URLs in the host's default web browser.
 type WebRenderer struct {
-	cfg    *config.Settings
-	store  *state.Store
-	logger *slog.Logger
+	cfgStore *config.Store
+	store    *state.Store
+	logger   *slog.Logger
 
 	mu sync.Mutex
 }
 
 // NewWebRenderer creates a browser-backed Renderer.
-func NewWebRenderer(cfg *config.Settings, store *state.Store, logger *slog.Logger) *WebRenderer {
+func NewWebRenderer(cfgStore *config.Store, store *state.Store, logger *slog.Logger) *WebRenderer {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &WebRenderer{cfg: cfg, store: store, logger: logger}
+	return &WebRenderer{cfgStore: cfgStore, store: store, logger: logger}
 }
 
-func (r *WebRenderer) Name() string             { return "Web" }
+func (r *WebRenderer) Name() string                { return "Web" }
 func (r *WebRenderer) Start(context.Context) error { return nil }
-func (r *WebRenderer) Stop() error              { return r.StopPlayback() }
+func (r *WebRenderer) Stop() error                 { return r.StopPlayback() }
 
 func (r *WebRenderer) SetMediaURL(mediaURL string, _ string) error {
 	trimmed := strings.TrimSpace(mediaURL)
@@ -55,10 +55,14 @@ func (r *WebRenderer) SetMediaURL(mediaURL string, _ string) error {
 }
 
 func (r *WebRenderer) autoCopyEnabled() bool {
-	if r.cfg == nil || r.cfg.Extra == nil {
+	if r.cfgStore == nil {
 		return true
 	}
-	v, ok := r.cfg.Extra["Web_AutoCopy"]
+	cfg := r.cfgStore.Get()
+	if cfg.Extra == nil {
+		return true
+	}
+	v, ok := cfg.Extra["Web_AutoCopy"]
 	if !ok {
 		return true
 	}
@@ -91,14 +95,14 @@ func (r *WebRenderer) StopPlayback() error {
 	return nil
 }
 
-func (r *WebRenderer) Seek(string) error               { return nil }
-func (r *WebRenderer) SetVolume(int) error             { return nil }
-func (r *WebRenderer) SetMute(bool) error              { return nil }
-func (r *WebRenderer) SetSpeed(float64) error          { return nil }
-func (r *WebRenderer) SetAudioFile(string) error       { return nil }
+func (r *WebRenderer) Seek(string) error                    { return nil }
+func (r *WebRenderer) SetVolume(int) error                  { return nil }
+func (r *WebRenderer) SetMute(bool) error                   { return nil }
+func (r *WebRenderer) SetSpeed(float64) error               { return nil }
+func (r *WebRenderer) SetAudioFile(string) error            { return nil }
 func (r *WebRenderer) SetSubtitleFile(string, string) error { return nil }
-func (r *WebRenderer) SetSubtitleVisible(bool) error   { return nil }
-func (r *WebRenderer) ShowText(string, int) error      { return nil }
+func (r *WebRenderer) SetSubtitleVisible(bool) error        { return nil }
+func (r *WebRenderer) ShowText(string, int) error           { return nil }
 
 func openURLInBrowser(target string) error {
 	switch runtime.GOOS {

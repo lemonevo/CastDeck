@@ -62,7 +62,8 @@ func main() {
 	hostRend := pluginrpc.NewHostRendererClient(os.Stdout)
 	go pluginrpc.ReadHostStateLoop(os.Stdin, store)
 
-	proto := nva.NewProtocol(cfg, *cfgDir, store, hostRend, logger)
+	cfgStore := config.NewStore(cfg)
+	proto := nva.NewProtocol(cfgStore, *cfgDir, store, hostRend, logger)
 	defer func() { _ = proto.Stop() }()
 
 	mux := http.NewServeMux()

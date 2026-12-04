@@ -36,7 +36,7 @@ const (
 
 // MPVRenderer controls a local mpv instance via JSON IPC.
 type MPVRenderer struct {
-	cfg           *config.Settings
+	cfgStore      *config.Store
 	configDir     string
 	rtxScriptPath string
 	mpvPath       string
@@ -44,26 +44,30 @@ type MPVRenderer struct {
 	store         *state.Store
 	logger        *slog.Logger
 
-	mu            sync.Mutex
-	cmdMu         sync.Mutex
-	conn          net.Conn
-	proc          *exec.Cmd
-	cancel        context.CancelFunc
-	wg            sync.WaitGroup
-	playing       bool
-	paused        bool
-	fileLoaded    bool
-	deferred      map[string]func()
-	ipcConnected  bool
+	mu           sync.Mutex
+	cmdMu        sync.Mutex
+	conn         net.Conn
+	proc         *exec.Cmd
+	cancel       context.CancelFunc
+	wg           sync.WaitGroup
+	playing      bool
+	paused       bool
+	fileLoaded   bool
+	deferred     map[string]func()
+	ipcConnected bool
+
+	// onFileLoaded, when set, runs after each successful file load (used by the
+	// IINA renderer to raise its window to the front once playback begins).
+	onFileLoaded func()
 }
 
 // NewMPVRenderer creates an MPVRenderer using the configured mpv executable path.
-func NewMPVRenderer(cfg *config.Settings, configDir, mpvPath string, store *state.Store, logger *slog.Logger) *MPVRenderer {
+func NewMPVRenderer(cfgStore *config.Store, configDir, mpvPath string, store *state.Store, logger *slog.Logger) *MPVRenderer {
 	if logger == nil {
 		logger = slog.Default()
 	}
 	return &MPVRenderer{
-		cfg:       cfg,
+		cfgStore:  cfgStore,
 		configDir: configDir,
 		mpvPath:   mpvPath,
 		ipcPath:   defaultIPCPath(),
@@ -72,6 +76,9 @@ func NewMPVRenderer(cfg *config.Settings, configDir, mpvPath string, store *stat
 		deferred:  make(map[string]func()),
 	}
 }
+
+// settings returns a consistent snapshot of the current settings.
+func (r *MPVRenderer) settings() *config.Settings { return r.cfgStore.Get() }
 
 func (r *MPVRenderer) Name() string { return "MPV" }
 
@@ -147,9 +154,14 @@ func BuildMPVArgs(cfg *config.Settings, ipcPath, configDir, rtxScriptPath, goos 
 	}
 
 	if goos == "darwin" {
+		// "regular" (not "accessory") lets the mpv window become a normal
+		// foreground window; focus-on=open then brings it to the front when a cast
+		// starts, so it is not left behind the browser. An accessory app can never
+		// come to the foreground, which was why casts appeared hidden.
 		args = append(args,
 			"--ontop-level=system",
-			"--macos-app-activation-policy=accessory",
+			"--macos-app-activation-policy=regular",
+			"--focus-on=open",
 		)
 	}
 
@@ -229,7 +241,7 @@ func (r *MPVRenderer) superviseMPV(ctx context.Context) {
 	failures := 0
 	for ctx.Err() == nil && failures < 3 {
 		cleanupMPVIPCPath(r.ipcPath)
-		args := BuildMPVArgs(r.cfg, r.ipcPath, r.configDir, r.rtxScriptPath, runtime.GOOS, DetectRTXCapability())
+		args := BuildMPVArgs(r.settings(), r.ipcPath, r.configDir, r.rtxScriptPath, runtime.GOOS, DetectRTXCapability())
 		cmd := exec.CommandContext(ctx, r.mpvPath, args...)
 		r.logger.Info("starting mpv", "path", r.mpvPath, "ipc", r.ipcPath)
 
@@ -330,7 +342,7 @@ func (r *MPVRenderer) registerObservers() {
 	for _, p := range props {
 		_ = r.sendCommand([]any{"observe_property", p.id, p.name})
 	}
-	_ = r.SetVolume(r.cfg.PlayerDefaultVolume)
+	_ = r.SetVolume(r.settings().PlayerDefaultVolume)
 }
 
 // HandleIPCMessage processes one JSON line emitted by mpv over IPC.
@@ -360,6 +372,12 @@ func (r *MPVRenderer) HandleIPCMessage(line []byte) {
 			r.mu.Unlock()
 			for _, fn := range actions {
 				fn()
+			}
+			r.mu.Lock()
+			cb := r.onFileLoaded
+			r.mu.Unlock()
+			if cb != nil {
+				cb()
 			}
 			return
 		case "start-file":
@@ -496,7 +514,7 @@ func (r *MPVRenderer) SetMediaURL(mediaURL string, start string) error {
 		start = "0"
 	}
 	opts := "start=" + start
-	if r.cfg.PlayerSize == 4 {
+	if r.settings().PlayerSize == 4 {
 		opts += ",fullscreen=yes"
 	}
 	r.mu.Lock()
@@ -588,11 +606,12 @@ func (r *MPVRenderer) ShowText(text string, durationMS int) error {
 // ApplyLiveSettings pushes runtime-mutable MPV properties (ontop, hwdec) over IPC
 // without interrupting active playback.
 func (r *MPVRenderer) ApplyLiveSettings() {
-	_ = r.sendCommand([]any{"set_property", "ontop", r.cfg.PlayerOntop == 1})
+	cfg := r.settings()
+	_ = r.sendCommand([]any{"set_property", "ontop", cfg.PlayerOntop == 1})
 	hwdec := "auto-safe"
-	if r.cfg.PlayerHW == 0 {
+	if cfg.PlayerHW == 0 {
 		hwdec = "no"
-	} else if len(BuildRTXMPVArgs(r.cfg, r.rtxScriptPath, runtime.GOOS, DetectRTXCapability())) > 0 {
+	} else if len(BuildRTXMPVArgs(cfg, r.rtxScriptPath, runtime.GOOS, DetectRTXCapability())) > 0 {
 		hwdec = "d3d11va"
 	}
 	_ = r.sendCommand([]any{"set_property", "hwdec", hwdec})

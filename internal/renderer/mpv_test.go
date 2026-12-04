@@ -32,6 +32,20 @@ func TestRTXGPUDetectionAndArgs(t *testing.T) {
 	}
 }
 
+func TestDarwinArgsBringWindowToFront(t *testing.T) {
+	cfg := config.DefaultSettings()
+	args := BuildMPVArgs(cfg, "/tmp/mpv.sock", "", "", "darwin", RTXCapability{})
+	if !slices.Contains(args, "--macos-app-activation-policy=regular") {
+		t.Fatalf("expected regular activation policy on darwin so the window can come forward, got %v", args)
+	}
+	if slices.Contains(args, "--macos-app-activation-policy=accessory") {
+		t.Fatalf("accessory activation policy prevents the window from coming forward: %v", args)
+	}
+	if !slices.Contains(args, "--focus-on=open") {
+		t.Fatalf("expected --focus-on=open so a cast is brought to the front, got %v", args)
+	}
+}
+
 func TestMPVJSONIPCCommandsAndEvents(t *testing.T) {
 	serverConn, clientConn := net.Pipe()
 	defer serverConn.Close()
@@ -54,7 +68,7 @@ func TestMPVJSONIPCCommandsAndEvents(t *testing.T) {
 
 	cfg := config.DefaultSettings()
 	store := state.NewStore(75)
-	r := NewMPVRenderer(cfg, "", "mpv", store, nil)
+	r := NewMPVRenderer(config.NewStore(cfg), "", "mpv", store, nil)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -129,7 +143,7 @@ func TestSwitchableRendererAndIINAStartParsing(t *testing.T) {
 	if sw.Name() != "Noop" {
 		t.Fatalf("expected Noop, got %s", sw.Name())
 	}
-	pot := NewPotPlayerRenderer(config.DefaultSettings(), store, nil)
+	pot := NewPotPlayerRenderer(config.NewStore(config.DefaultSettings()), store, nil)
 	if err := sw.Swap(context.Background(), pot); err != nil {
 		t.Fatalf("Swap failed: %v", err)
 	}

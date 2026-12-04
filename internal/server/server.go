@@ -35,13 +35,18 @@ const (
 	maxLogReadBytes     = 256 * 1024
 	remoteHeaderPin     = "X-Macast-Remote-Pin"
 	localHeaderCSRF     = "X-Macast-CSRF"
+
+	// runtimeLogFile is the log file the main process writes (see cmd/castdeck).
+	// The local settings page reads the same file so the "Runtime Logs" panel is
+	// populated; keep these two in sync via config.RuntimeLogFile.
+	runtimeLogFile = config.RuntimeLogFile
 )
 
 var seekPosRegex = regexp.MustCompile(`^\d{1,2}:\d{2}:\d{2}$`)
 
 // Server hosts local settings UI/APIs, LAN remote control, and HTTP protocol routes.
 type Server struct {
-	cfg       *config.Settings
+	cfgStore  *config.Store
 	cfgPath   string
 	store     *state.Store
 	renderer  renderer.Renderer
@@ -75,7 +80,6 @@ func (s *Server) notifySettingsChanged() {
 	}
 }
 
-// New constructs a Server wired to the shared config, state store, and renderer.
 // SetPluginManager attaches a shared remote plugin manager to the server.
 func (s *Server) SetPluginManager(pm *pluginmgr.Manager) {
 	s.mu.Lock()
@@ -90,8 +94,31 @@ func (s *Server) getPluginManager() *pluginmgr.Manager {
 	return pm
 }
 
+// snapshot returns an independent copy of the current settings safe to read.
+func (s *Server) snapshot() *config.Settings {
+	return s.cfgStore.Get()
+}
+
+// ensureRemotePin returns the active LAN remote PIN, generating and persisting one
+// if it is missing so the value stays stable across requests.
+func (s *Server) ensureRemotePin() string {
+	cfg := s.cfgStore.Get()
+	if cfg.RemoteControl != 1 {
+		return ""
+	}
+	if strings.TrimSpace(cfg.RemoteControlPin) != "" {
+		return cfg.RemoteControlPin
+	}
+	var pin string
+	updated := s.cfgStore.Update(func(c *config.Settings) { pin = c.EnsureRemotePin() })
+	if s.cfgPath != "" {
+		_ = config.Save(s.cfgPath, updated)
+	}
+	return pin
+}
+
 func New(
-	cfg *config.Settings,
+	cfgStore *config.Store,
 	cfgPath string,
 	store *state.Store,
 	r renderer.Renderer,
@@ -108,13 +135,13 @@ func New(
 		}
 	}
 	return &Server{
-		cfg:          cfg,
+		cfgStore:     cfgStore,
 		cfgPath:      cfgPath,
 		store:        store,
 		renderer:     r,
 		protocols:    protocols,
 		logger:       logger,
-		pluginMgr:    pluginmgr.New(cfgDir, cfg.PluginRepoURL),
+		pluginMgr:    pluginmgr.New(cfgDir, cfgStore.Get().PluginRepoURL),
 		settingsPage: readEmbeddedWebFile("settings_rtx.html"),
 		remotePage:   readEmbeddedWebFile("remote.html"),
 		csrfToken:    newCSRFToken(),
@@ -141,10 +168,11 @@ func (s *Server) Handler() http.Handler {
 // Start listens on cfg.ApplicationPort (falling back to an OS-assigned port if 0)
 // and serves until ctx is canceled.
 func (s *Server) Start(ctx context.Context) error {
-	addr := fmt.Sprintf("0.0.0.0:%d", s.cfg.ApplicationPort)
+	cfg := s.cfgStore.Get()
+	addr := fmt.Sprintf("0.0.0.0:%d", cfg.ApplicationPort)
 	ln, err := net.Listen("tcp", addr)
-	if err != nil && s.cfg.ApplicationPort != 0 {
-		s.logger.Warn("configured port unavailable, falling back to random port", "port", s.cfg.ApplicationPort, "err", err)
+	if err != nil && cfg.ApplicationPort != 0 {
+		s.logger.Warn("configured port unavailable, falling back to random port", "port", cfg.ApplicationPort, "err", err)
 		ln, err = net.Listen("tcp", "0.0.0.0:0")
 	}
 	if err != nil {
@@ -241,12 +269,9 @@ func (s *Server) handleLocalSettingsPost(w http.ResponseWriter, r *http.Request)
 			writeJSON(w, http.StatusOK, map[string]any{"code": 1, "message": err.Error()})
 			return
 		}
-		s.mu.Lock()
-		*s.cfg = *updated
-		cfgPath := s.cfgPath
-		s.mu.Unlock()
-		if cfgPath != "" {
-			if err := config.Save(cfgPath, updated); err != nil {
+		s.cfgStore.Set(updated)
+		if s.cfgPath != "" {
+			if err := config.Save(s.cfgPath, updated); err != nil {
 				writeJSON(w, http.StatusOK, map[string]any{"code": 1, "message": err.Error()})
 				return
 			}
@@ -262,13 +287,9 @@ func (s *Server) handleLocalSettingsPost(w http.ResponseWriter, r *http.Request)
 			writeJSON(w, http.StatusOK, map[string]any{"code": 1, "message": "Unsupported language"})
 			return
 		}
-		s.mu.Lock()
-		s.cfg.Language = lang
-		cfgCopy := *s.cfg
-		cfgPath := s.cfgPath
-		s.mu.Unlock()
-		if cfgPath != "" {
-			if err := config.Save(cfgPath, &cfgCopy); err != nil {
+		cfgCopy := s.cfgStore.Update(func(c *config.Settings) { c.Language = lang })
+		if s.cfgPath != "" {
+			if err := config.Save(s.cfgPath, cfgCopy); err != nil {
 				writeJSON(w, http.StatusOK, map[string]any{"code": 1, "message": err.Error()})
 				return
 			}
@@ -292,21 +313,18 @@ func (s *Server) handleLocalSettingsPost(w http.ResponseWriter, r *http.Request)
 			return
 		}
 		title := strings.TrimSpace(req.Title)
-		s.mu.Lock()
-		enable := !s.cfg.IsProtocolEnabled(title)
+		enable := !s.snapshot().IsProtocolEnabled(title)
 		if req.Enabled != nil {
 			enable = *req.Enabled
 		}
-		if !s.cfg.SetProtocolEnabled(title, enable) {
-			s.mu.Unlock()
+		ok := true
+		cfgCopy := s.cfgStore.Update(func(c *config.Settings) { ok = c.SetProtocolEnabled(title, enable) })
+		if !ok {
 			writeJSON(w, http.StatusOK, map[string]any{"code": 1, "message": "At least one protocol must remain enabled"})
 			return
 		}
-		cfgCopy := *s.cfg
-		cfgPath := s.cfgPath
-		s.mu.Unlock()
-		if cfgPath != "" {
-			_ = config.Save(cfgPath, &cfgCopy)
+		if s.cfgPath != "" {
+			_ = config.Save(s.cfgPath, cfgCopy)
 		}
 		s.notifySettingsChanged()
 		writeJSON(w, http.StatusOK, map[string]any{
@@ -342,15 +360,13 @@ func (s *Server) handleLocalSettingsPost(w http.ResponseWriter, r *http.Request)
 			writeJSON(w, http.StatusOK, map[string]any{"code": 1, "message": err.Error()})
 			return
 		}
-		s.mu.Lock()
-		if !slices.Contains(s.cfg.InstalledPlugins, mf.Title) {
-			s.cfg.InstalledPlugins = append(s.cfg.InstalledPlugins, mf.Title)
-		}
-		cfgCopy := *s.cfg
-		cfgPath := s.cfgPath
-		s.mu.Unlock()
-		if cfgPath != "" {
-			_ = config.Save(cfgPath, &cfgCopy)
+		cfgCopy := s.cfgStore.Update(func(c *config.Settings) {
+			if !slices.Contains(c.InstalledPlugins, mf.Title) {
+				c.InstalledPlugins = append(c.InstalledPlugins, mf.Title)
+			}
+		})
+		if s.cfgPath != "" {
+			_ = config.Save(s.cfgPath, cfgCopy)
 		}
 		s.notifySettingsChanged()
 		writeJSON(w, http.StatusOK, map[string]any{
@@ -388,20 +404,18 @@ func (s *Server) handleLocalSettingsPost(w http.ResponseWriter, r *http.Request)
 			writeJSON(w, http.StatusOK, map[string]any{"code": 1, "message": err.Error()})
 			return
 		}
-		s.mu.Lock()
-		s.cfg.InstalledPlugins = slices.DeleteFunc(s.cfg.InstalledPlugins, func(x string) bool { return x == title || x == target })
-		s.cfg.ExtraProtocols = slices.DeleteFunc(s.cfg.ExtraProtocols, func(x string) bool { return x == title || x == target })
-		if s.cfg.MacastRenderer == title || s.cfg.MacastRenderer == target {
-			s.cfg.MacastRenderer = "MPV"
-		}
-		if s.cfg.MacastProtocol == title || s.cfg.MacastProtocol == target {
-			s.cfg.MacastProtocol = "DLNA"
-		}
-		cfgCopy := *s.cfg
-		cfgPath := s.cfgPath
-		s.mu.Unlock()
-		if cfgPath != "" {
-			_ = config.Save(cfgPath, &cfgCopy)
+		cfgCopy := s.cfgStore.Update(func(c *config.Settings) {
+			c.InstalledPlugins = slices.DeleteFunc(c.InstalledPlugins, func(x string) bool { return x == title || x == target })
+			c.ExtraProtocols = slices.DeleteFunc(c.ExtraProtocols, func(x string) bool { return x == title || x == target })
+			if c.MacastRenderer == title || c.MacastRenderer == target {
+				c.MacastRenderer = "MPV"
+			}
+			if c.MacastProtocol == title || c.MacastProtocol == target {
+				c.MacastProtocol = "DLNA"
+			}
+		})
+		if s.cfgPath != "" {
+			_ = config.Save(s.cfgPath, cfgCopy)
 		}
 		s.notifySettingsChanged()
 		writeJSON(w, http.StatusOK, map[string]any{
@@ -424,20 +438,19 @@ func (s *Server) handleLocalSettingsPost(w http.ResponseWriter, r *http.Request)
 			return
 		}
 		title := strings.TrimSpace(req.Title)
-		s.mu.Lock()
-		if !isCoreComponent(title) && !slices.Contains(s.cfg.InstalledPlugins, title) {
-			s.cfg.InstalledPlugins = append(s.cfg.InstalledPlugins, title)
-		}
-		if strings.TrimSpace(req.Type) == "protocol" {
-			s.cfg.MacastProtocol = title
-		} else {
-			s.cfg.MacastRenderer = title
-		}
-		cfgCopy := *s.cfg
-		cfgPath := s.cfgPath
-		s.mu.Unlock()
-		if cfgPath != "" {
-			if err := config.Save(cfgPath, &cfgCopy); err != nil {
+		pluginType := strings.TrimSpace(req.Type)
+		cfgCopy := s.cfgStore.Update(func(c *config.Settings) {
+			if !isCoreComponent(title) && !slices.Contains(c.InstalledPlugins, title) {
+				c.InstalledPlugins = append(c.InstalledPlugins, title)
+			}
+			if pluginType == "protocol" {
+				c.MacastProtocol = title
+			} else {
+				c.MacastRenderer = title
+			}
+		})
+		if s.cfgPath != "" {
+			if err := config.Save(s.cfgPath, cfgCopy); err != nil {
 				writeJSON(w, http.StatusOK, map[string]any{"code": 1, "message": err.Error()})
 				return
 			}
@@ -451,7 +464,7 @@ func (s *Server) handleLocalSettingsPost(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) handleRemotePage(w http.ResponseWriter, r *http.Request) {
-	if s.cfg.RemoteControl != 1 {
+	if s.snapshot().RemoteControl != 1 {
 		http.Error(w, "LAN remote control is disabled", http.StatusForbidden)
 		return
 	}
@@ -488,55 +501,54 @@ func (s *Server) handleAPI(w http.ResponseWriter, r *http.Request) {
 	case "log":
 		logPath := ""
 		if s.cfgPath != "" {
-			logPath = filepath.Join(filepath.Dir(s.cfgPath), "macast.log")
+			logPath = filepath.Join(filepath.Dir(s.cfgPath), runtimeLogFile)
 		}
 		writeJSON(w, http.StatusOK, map[string]string{"logs": readLogTail(logPath, maxLogReadBytes)})
 	case "launch-param":
-		s.mu.RLock()
-		mapped, err := s.cfg.ToMap()
-		s.mu.RUnlock()
+		mapped, err := s.snapshot().ToMap()
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]any{"code": 1, "message": err.Error()})
 			return
 		}
 		writeJSON(w, http.StatusOK, mapped)
 	case "interfaces":
-		ifaces, err := config.ListNetworkInterfaces(s.cfg.BlockedInterfaces)
+		ifaces, err := config.ListNetworkInterfaces(s.snapshot().BlockedInterfaces)
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]any{"code": 1, "message": err.Error()})
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"interfaces": ifaces})
 	case "plugin-info":
+		cfg := s.snapshot()
 		port := s.BoundPort()
 		if port == 0 {
-			port = s.cfg.ApplicationPort
+			port = cfg.ApplicationPort
 		}
 		var remoteURLs []string
-		for _, ip := range config.ActiveIPv4Addresses(s.cfg.BlockedInterfaces) {
+		for _, ip := range config.ActiveIPv4Addresses(cfg.BlockedInterfaces) {
 			remoteURLs = append(remoteURLs, fmt.Sprintf("http://%s:%d/remote", ip, port))
 		}
 		pin := ""
-		if s.cfg.RemoteControl == 1 {
-			pin = s.cfg.EnsureRemotePin()
+		if cfg.RemoteControl == 1 {
+			pin = s.ensureRemotePin()
 		}
 		pm := s.getPluginManager()
 		writeJSON(w, http.StatusOK, map[string]any{
-			"platform":        config.PlatformName(),
-			"target":          pluginmgr.TargetKey(),
-			"version":         Version,
-			"language":        s.cfg.Language,
-			"locale":          resolveServerLocale(s.cfg.Language),
-			"active_renderer":   s.cfg.MacastRenderer,
-			"active_protocol":   s.cfg.MacastProtocol,
-			"extra_protocols":   s.cfg.ExtraProtocols,
-			"enabled_protocols": s.cfg.EnabledProtocols(),
-			"plugin_repo_url": pm.CatalogURL(),
-			"plugins_dir":     pm.PluginsDir(),
-			"remote_enabled":  s.cfg.RemoteControl == 1,
-			"remote_pin":      pin,
-			"remote_urls":     remoteURLs,
-			"plugins":         s.installedComponents(),
+			"platform":          config.PlatformName(),
+			"target":            pluginmgr.TargetKey(),
+			"version":           Version,
+			"language":          cfg.Language,
+			"locale":            resolveServerLocale(cfg.Language),
+			"active_renderer":   cfg.MacastRenderer,
+			"active_protocol":   cfg.MacastProtocol,
+			"extra_protocols":   cfg.ExtraProtocols,
+			"enabled_protocols": cfg.EnabledProtocols(),
+			"plugin_repo_url":   pm.CatalogURL(),
+			"plugins_dir":       pm.PluginsDir(),
+			"remote_enabled":    cfg.RemoteControl == 1,
+			"remote_pin":        pin,
+			"remote_urls":       remoteURLs,
+			"plugins":           s.installedComponents(),
 		})
 	case "plugin-repo":
 		writeJSON(w, http.StatusOK, s.loadRemotePluginRepo(r.Context()))
@@ -553,11 +565,12 @@ func (s *Server) handleAPI(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleRemoteAPI(w http.ResponseWriter, r *http.Request) {
-	if s.cfg.RemoteControl != 1 {
+	cfg := s.snapshot()
+	if cfg.RemoteControl != 1 {
 		http.Error(w, "LAN remote control is disabled", http.StatusForbidden)
 		return
 	}
-	expected := s.cfg.EnsureRemotePin()
+	expected := s.ensureRemotePin()
 	provided := strings.TrimSpace(r.Header.Get(remoteHeaderPin))
 	if provided == "" || subtle.ConstantTimeCompare([]byte(provided), []byte(expected)) != 1 {
 		http.Error(w, "Invalid remote control PIN", http.StatusForbidden)
@@ -569,7 +582,7 @@ func (s *Server) handleRemoteAPI(w http.ResponseWriter, r *http.Request) {
 	case http.MethodGet:
 		snap := s.store.Snapshot()
 		writeJSON(w, http.StatusOK, map[string]any{
-			"friendly_name": s.cfg.DLNAFriendlyName,
+			"friendly_name": cfg.DLNAFriendlyName,
 			"title":         snap.Title,
 			"url":           snap.URL,
 			"position":      snap.Position,
@@ -617,7 +630,7 @@ func (s *Server) dispatchRemoteAction(action, rawURL, title, position string, va
 			return errors.New("Only http/https URLs are supported")
 		}
 		if strings.TrimSpace(title) == "" {
-			title = s.cfg.DLNAFriendlyName
+			title = s.snapshot().DLNAFriendlyName
 		}
 		if err := s.renderer.SetMediaURL(strings.TrimSpace(rawURL), "0"); err != nil {
 			return err

@@ -38,7 +38,8 @@ func main() {
 	defer stop()
 
 	store := state.NewStore(cfg.PlayerDefaultVolume)
-	r := renderer.NewPIFMRenderer(cfg, store, logger)
+	cfgStore := config.NewStore(cfg)
+	r := renderer.NewPIFMRenderer(cfgStore, store, logger)
 	if err := pluginrpc.ServeRenderer(ctx, r, store); err != nil {
 		logger.Error("pifm plugin exited", "err", err)
 		os.Exit(1)

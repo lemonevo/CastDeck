@@ -13,11 +13,11 @@ type pipeConn struct {
 	*os.File
 }
 
-func (p pipeConn) LocalAddr() net.Addr                { return dummyAddr("pipe") }
-func (p pipeConn) RemoteAddr() net.Addr               { return dummyAddr("pipe") }
-func (p pipeConn) SetDeadline(time.Time) error        { return nil }
-func (p pipeConn) SetReadDeadline(time.Time) error    { return nil }
-func (p pipeConn) SetWriteDeadline(time.Time) error   { return nil }
+func (p pipeConn) LocalAddr() net.Addr              { return dummyAddr("pipe") }
+func (p pipeConn) RemoteAddr() net.Addr             { return dummyAddr("pipe") }
+func (p pipeConn) SetDeadline(time.Time) error      { return nil }
+func (p pipeConn) SetReadDeadline(time.Time) error  { return nil }
+func (p pipeConn) SetWriteDeadline(time.Time) error { return nil }
 
 type dummyAddr string
 

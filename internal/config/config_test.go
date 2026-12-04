@@ -2,6 +2,7 @@ package config
 
 import (
 	"path/filepath"
+	"sync"
 	"testing"
 )
 
@@ -50,4 +51,43 @@ func TestValidateRejectsBadValues(t *testing.T) {
 	if err := cfg.Validate(); err == nil {
 		t.Fatal("expected invalid ApplicationPort error")
 	}
+}
+
+func TestStoreSnapshotIsolation(t *testing.T) {
+	st := NewStore(DefaultSettings())
+	st.Update(func(c *Settings) { c.Language = "en_US" })
+
+	// A snapshot must not observe later writes, and mutating it must not affect
+	// the store (the whole point of snapshot reads).
+	snap := st.Get()
+	if snap.Language != "en_US" {
+		t.Fatalf("expected en_US snapshot, got %q", snap.Language)
+	}
+	snap.Language = "zh_CN"
+	snap.Extra["x"] = 1
+	if got := st.Get().Language; got != "en_US" {
+		t.Fatalf("mutating a snapshot leaked into the store: %q", got)
+	}
+	if _, ok := st.Get().Extra["x"]; ok {
+		t.Fatal("mutating snapshot Extra leaked into the store")
+	}
+}
+
+func TestStoreConcurrentAccess(t *testing.T) {
+	st := NewStore(DefaultSettings())
+	var wg sync.WaitGroup
+	for i := 0; i < 16; i++ {
+		wg.Add(2)
+		go func(n int) {
+			defer wg.Done()
+			st.Update(func(c *Settings) { c.PlayerDefaultVolume = n })
+		}(i)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 50; j++ {
+				_ = st.Get().EnabledProtocols()
+			}
+		}()
+	}
+	wg.Wait()
 }

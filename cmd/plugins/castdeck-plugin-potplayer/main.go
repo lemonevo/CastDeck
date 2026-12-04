@@ -38,7 +38,8 @@ func main() {
 	defer stop()
 
 	store := state.NewStore(cfg.PlayerDefaultVolume)
-	r := renderer.NewPotPlayerRenderer(cfg, store, logger)
+	cfgStore := config.NewStore(cfg)
+	r := renderer.NewPotPlayerRenderer(cfgStore, store, logger)
 	if err := pluginrpc.ServeRenderer(ctx, r, store); err != nil {
 		logger.Error("potplayer plugin exited", "err", err)
 		os.Exit(1)

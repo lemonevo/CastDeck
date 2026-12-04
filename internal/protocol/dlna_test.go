@@ -18,7 +18,7 @@ func newTestDLNA(t *testing.T) (*DLNAProtocol, *http.ServeMux, *state.Store) {
 	cfg.DLNAFriendlyName = "CastDeck Go Test"
 	store := state.NewStore(80)
 	rend := renderer.NewNoopRenderer(store, nil)
-	dlna := NewDLNAProtocol(cfg, "0.8.0-go", store, rend, nil)
+	dlna := NewDLNAProtocol(config.NewStore(cfg), "0.8.0-go", store, rend, nil)
 	mux := http.NewServeMux()
 	dlna.RegisterRoutes(mux)
 	return dlna, mux, store
@@ -103,7 +103,9 @@ func TestDescriptionIncludesNirvanaControlWhenNVAEnabled(t *testing.T) {
 	if strings.Contains(string(dlna.BuildDescriptionXML()), "NirvanaControl") {
 		t.Fatal("expected NirvanaControl to be omitted when NVA is disabled")
 	}
-	dlna.cfg.ExtraProtocols = []string{"哔哩哔哩投屏（Bilibili 投屏）"}
+	dlna.cfgStore.Update(func(c *config.Settings) {
+		c.ExtraProtocols = []string{"哔哩哔哩投屏（Bilibili 投屏）"}
+	})
 	xml := string(dlna.BuildDescriptionXML())
 	if !strings.Contains(xml, "urn:app-bilibili-com:service:NirvanaControl:3") || !strings.Contains(xml, "<capability>254</capability>") {
 		t.Fatalf("expected NirvanaControl service and capability tags when NVA is enabled, got:\n%s", xml)

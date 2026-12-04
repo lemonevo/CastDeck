@@ -420,19 +420,33 @@ func (c *HostRendererClient) sendCall(method string, params any) error {
 	return c.enc.Encode(Message{Method: method, Params: raw})
 }
 
-func (c *HostRendererClient) Name() string                  { return "HostRenderer" }
-func (c *HostRendererClient) Start(context.Context) error   { return nil }
-func (c *HostRendererClient) Stop() error                   { return nil }
-func (c *HostRendererClient) SetMediaURL(u, s string) error { return c.sendCall("SetMediaURL", map[string]any{"url": u, "start": s}) }
-func (c *HostRendererClient) SetMediaTitle(t string) error  { return c.sendCall("SetMediaTitle", map[string]any{"title": t}) }
-func (c *HostRendererClient) Play() error                   { return c.sendCall("Play", nil) }
-func (c *HostRendererClient) Pause() error                  { return c.sendCall("Pause", nil) }
-func (c *HostRendererClient) StopPlayback() error           { return c.sendCall("StopPlayback", nil) }
-func (c *HostRendererClient) Seek(pos string) error         { return c.sendCall("Seek", map[string]any{"position": pos}) }
-func (c *HostRendererClient) SetVolume(v int) error         { return c.sendCall("SetVolume", map[string]any{"volume": v}) }
-func (c *HostRendererClient) SetMute(m bool) error          { return c.sendCall("SetMute", map[string]any{"mute": m}) }
-func (c *HostRendererClient) SetSpeed(s float64) error      { return c.sendCall("SetSpeed", map[string]any{"speed": s}) }
-func (c *HostRendererClient) SetAudioFile(u string) error   { return c.sendCall("SetAudioFile", map[string]any{"url": u}) }
+func (c *HostRendererClient) Name() string                { return "HostRenderer" }
+func (c *HostRendererClient) Start(context.Context) error { return nil }
+func (c *HostRendererClient) Stop() error                 { return nil }
+func (c *HostRendererClient) SetMediaURL(u, s string) error {
+	return c.sendCall("SetMediaURL", map[string]any{"url": u, "start": s})
+}
+func (c *HostRendererClient) SetMediaTitle(t string) error {
+	return c.sendCall("SetMediaTitle", map[string]any{"title": t})
+}
+func (c *HostRendererClient) Play() error         { return c.sendCall("Play", nil) }
+func (c *HostRendererClient) Pause() error        { return c.sendCall("Pause", nil) }
+func (c *HostRendererClient) StopPlayback() error { return c.sendCall("StopPlayback", nil) }
+func (c *HostRendererClient) Seek(pos string) error {
+	return c.sendCall("Seek", map[string]any{"position": pos})
+}
+func (c *HostRendererClient) SetVolume(v int) error {
+	return c.sendCall("SetVolume", map[string]any{"volume": v})
+}
+func (c *HostRendererClient) SetMute(m bool) error {
+	return c.sendCall("SetMute", map[string]any{"mute": m})
+}
+func (c *HostRendererClient) SetSpeed(s float64) error {
+	return c.sendCall("SetSpeed", map[string]any{"speed": s})
+}
+func (c *HostRendererClient) SetAudioFile(u string) error {
+	return c.sendCall("SetAudioFile", map[string]any{"url": u})
+}
 func (c *HostRendererClient) SetSubtitleFile(p, t string) error {
 	return c.sendCall("SetSubtitleFile", map[string]any{"path": p, "title": t})
 }
@@ -496,7 +510,7 @@ func NewNVAProxy(r renderer.Renderer, store *state.Store, logger *slog.Logger) *
 	return p
 }
 
-func (p *NVAProxy) Name() string               { return "Bilibili NVA Proxy" }
+func (p *NVAProxy) Name() string                { return "Bilibili NVA Proxy" }
 func (p *NVAProxy) Start(context.Context) error { return nil }
 
 // StartPlugin spawns the installed Bilibili NVA plugin binary and waits for its loopback port.

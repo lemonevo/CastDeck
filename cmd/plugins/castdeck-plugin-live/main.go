@@ -38,7 +38,8 @@ func main() {
 	defer stop()
 
 	store := state.NewStore(cfg.PlayerDefaultVolume)
-	r := renderer.NewLiveRenderer(cfg, *cfgDir, *mpvBin, store, logger)
+	cfgStore := config.NewStore(cfg)
+	r := renderer.NewLiveRenderer(cfgStore, *cfgDir, *mpvBin, store, logger)
 	if err := pluginrpc.ServeRenderer(ctx, r, store); err != nil {
 		logger.Error("live plugin exited", "err", err)
 		os.Exit(1)

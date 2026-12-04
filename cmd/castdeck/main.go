@@ -32,24 +32,24 @@ import (
 )
 
 type trayMenuState struct {
-	HeaderTitle       string   `json:"header_title"`
-	AddrLine          string   `json:"addr_line"`
-	AddrList          []string `json:"addr_list"`
-	Language          string   `json:"language"`
-	IsEN              bool     `json:"is_en"`
+	HeaderTitle      string   `json:"header_title"`
+	AddrLine         string   `json:"addr_line"`
+	AddrList         []string `json:"addr_list"`
+	Language         string   `json:"language"`
+	IsEN             bool     `json:"is_en"`
 	ActiveRenderer   string   `json:"active_renderer"`
 	Renderers        []string `json:"renderers"`
 	Protocols        []string `json:"protocols"`
 	EnabledProtocols []string `json:"enabled_protocols"`
-	PlayerPosition    int      `json:"player_position"`
-	PlayerSize        int      `json:"player_size"`
-	PlayerHW          bool     `json:"player_hw"`
-	PlayerOntop       bool     `json:"player_ontop"`
-	RTXVideoVSR       bool     `json:"rtx_video_vsr"`
-	RTXVideoHDR       bool     `json:"rtx_video_hdr"`
-	MenubarIcon       int      `json:"menubar_icon"`
-	StartAtLogin      bool     `json:"start_at_login"`
-	CheckUpdate       bool     `json:"check_update"`
+	PlayerPosition   int      `json:"player_position"`
+	PlayerSize       int      `json:"player_size"`
+	PlayerHW         bool     `json:"player_hw"`
+	PlayerOntop      bool     `json:"player_ontop"`
+	RTXVideoVSR      bool     `json:"rtx_video_vsr"`
+	RTXVideoHDR      bool     `json:"rtx_video_hdr"`
+	MenubarIcon      int      `json:"menubar_icon"`
+	StartAtLogin     bool     `json:"start_at_login"`
+	CheckUpdate      bool     `json:"check_update"`
 }
 
 func shouldEnableDLNA(cfg *config.Settings) bool {
@@ -86,7 +86,7 @@ func shouldEnableNVA(cfg *config.Settings, flagEnabled bool) bool {
 	return false
 }
 
-func buildRendererByName(name string, cfg *config.Settings, cfgPath, cfgDir, mpvBin string, pm *pluginmgr.Manager, store *state.Store, logger *slog.Logger, dryRun bool) renderer.Renderer {
+func buildRendererByName(name string, cfgStore *config.Store, cfgPath, cfgDir, mpvBin string, pm *pluginmgr.Manager, store *state.Store, logger *slog.Logger, dryRun bool) renderer.Renderer {
 	if dryRun {
 		return renderer.NewNoopRenderer(store, logger)
 	}
@@ -97,7 +97,7 @@ func buildRendererByName(name string, cfg *config.Settings, cfgPath, cfgDir, mpv
 		}
 		logger.Warn("renderer plugin not installed on disk, falling back to MPV", "renderer", trimmed)
 	}
-	return renderer.NewMPVRenderer(cfg, cfgDir, mpvBin, store, logger)
+	return renderer.NewMPVRenderer(cfgStore, cfgDir, mpvBin, store, logger)
 }
 
 func openBrowserURL(target string) error {
@@ -164,7 +164,7 @@ func main() {
 
 	// Tee logs to a file as well so problems can be diagnosed even when the app
 	// is launched from Finder/Dock (where stdout is not visible).
-	if logFile, ferr := os.OpenFile(filepath.Join(cfgDir, "nva-plugin.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644); ferr == nil {
+	if logFile, ferr := os.OpenFile(filepath.Join(cfgDir, config.RuntimeLogFile), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644); ferr == nil {
 		logger = slog.New(slog.NewTextHandler(io.MultiWriter(os.Stdout, logFile), &slog.HandlerOptions{Level: slog.LevelInfo}))
 		defer logFile.Close()
 	}
@@ -181,8 +181,9 @@ func main() {
 
 	store := state.NewStore(cfg.PlayerDefaultVolume)
 
+	cfgStore := config.NewStore(cfg)
 	pm := pluginmgr.New(cfgDir, cfg.PluginRepoURL)
-	initialBackend := buildRendererByName(cfg.MacastRenderer, cfg, cfgPath, cfgDir, *flagMPV, pm, store, logger, *flagDryRun)
+	initialBackend := buildRendererByName(cfgStore.Get().MacastRenderer, cfgStore, cfgPath, cfgDir, *flagMPV, pm, store, logger, *flagDryRun)
 	rend := renderer.NewSwitchableRenderer(initialBackend)
 	if err := rend.Start(ctx); err != nil {
 		logger.Error("failed to start renderer", "renderer", rend.Name(), "err", err)
@@ -194,21 +195,20 @@ func main() {
 	defer func() { _ = nvaProxy.Stop() }()
 
 	httpProtocols := []protocol.HTTPProtocol{
-		protocol.NewDLNAProtocol(cfg, server.Version, store, rend, logger),
+		protocol.NewDLNAProtocol(cfgStore, server.Version, store, rend, logger),
 		nvaProxy,
 	}
 
-	srv := server.New(cfg, cfgPath, store, rend, logger, httpProtocols...)
+	srv := server.New(cfgStore, cfgPath, store, rend, logger, httpProtocols...)
 	srv.SetPluginManager(pm)
 
 	var (
-		cfgMu        sync.Mutex
 		reloadMu     sync.Mutex
 		subCancel    context.CancelFunc
 		subWG        sync.WaitGroup
 		boundPort    int
 		portReady    = make(chan int, 1)
-		activeRendID = cfg.MacastRenderer
+		activeRendID = cfgStore.Get().MacastRenderer
 	)
 
 	reloadRuntime := func(port int) {
@@ -220,7 +220,7 @@ func main() {
 			subWG.Wait()
 		}
 
-		cfgMu.Lock()
+		cfg := cfgStore.Get()
 		enableDLNA := shouldEnableDLNA(cfg)
 		enableAirPlay := shouldEnableAirPlay(cfg, *flagAirPlay)
 		enableNVA := shouldEnableNVA(cfg, *flagNVA)
@@ -229,12 +229,11 @@ func main() {
 		usn := cfg.USN
 		blocked := slices.Clone(cfg.BlockedInterfaces)
 		repoURL := cfg.PluginRepoURL
-		cfgMu.Unlock()
 
 		pm.SetCatalogURL(repoURL)
 
 		if desiredRend != activeRendID {
-			nextBackend := buildRendererByName(desiredRend, cfg, cfgPath, cfgDir, *flagMPV, pm, store, logger, *flagDryRun)
+			nextBackend := buildRendererByName(desiredRend, cfgStore, cfgPath, cfgDir, *flagMPV, pm, store, logger, *flagDryRun)
 			if err := rend.Swap(ctx, nextBackend); err != nil {
 				logger.Warn("failed to swap renderer", "target", desiredRend, "err", err)
 			} else {
@@ -337,7 +336,7 @@ func main() {
 		reloadRuntime(p)
 	})
 
-	logger.Info("starting CastDeck", "version", server.Version, "renderer", rend.Name(), "name", cfg.DLNAFriendlyName, "config", cfgPath)
+	logger.Info("starting CastDeck", "version", server.Version, "renderer", rend.Name(), "name", cfgStore.Get().DLNAFriendlyName, "config", cfgPath)
 	errCh := make(chan error, 1)
 	go func() {
 		errCh <- srv.Start(ctx)
@@ -356,8 +355,7 @@ func main() {
 	}
 
 	getTrayState := func() trayMenuState {
-		cfgMu.Lock()
-		defer cfgMu.Unlock()
+		cfg := cfgStore.Get()
 		p := srv.BoundPort()
 		if p == 0 {
 			p = boundPort
@@ -409,15 +407,15 @@ func main() {
 			Renderers:        trayRenderers,
 			Protocols:        trayProtocols,
 			EnabledProtocols: cfg.EnabledProtocols(),
-			PlayerPosition:    cfg.PlayerPosition,
-			PlayerSize:        cfg.PlayerSize,
-			PlayerHW:          cfg.PlayerHW != 0,
-			PlayerOntop:       cfg.PlayerOntop != 0,
-			RTXVideoVSR:       cfg.RTXVideoVSR != 0,
-			RTXVideoHDR:       cfg.RTXVideoHDR != 0,
-			MenubarIcon:       cfg.MenubarIcon,
-			StartAtLogin:      cfg.StartAtLogin != 0,
-			CheckUpdate:       cfg.CheckUpdate != 0,
+			PlayerPosition:   cfg.PlayerPosition,
+			PlayerSize:       cfg.PlayerSize,
+			PlayerHW:         cfg.PlayerHW != 0,
+			PlayerOntop:      cfg.PlayerOntop != 0,
+			RTXVideoVSR:      cfg.RTXVideoVSR != 0,
+			RTXVideoHDR:      cfg.RTXVideoHDR != 0,
+			MenubarIcon:      cfg.MenubarIcon,
+			StartAtLogin:     cfg.StartAtLogin != 0,
+			CheckUpdate:      cfg.CheckUpdate != 0,
 		}
 	}
 
@@ -485,7 +483,7 @@ func main() {
 			return
 		}
 
-		cfgMu.Lock()
+		cfg := cfgStore.Get()
 		changed := true
 		switch kind {
 		case "renderer":
@@ -562,12 +560,14 @@ func main() {
 		default:
 			changed = false
 		}
-		if changed && cfgPath != "" {
-			if err := config.Save(cfgPath, cfg); err != nil {
-				logger.Warn("tray failed to save settings", "err", err)
+		if changed {
+			cfgStore.Set(cfg)
+			if cfgPath != "" {
+				if err := config.Save(cfgPath, cfg); err != nil {
+					logger.Warn("tray failed to save settings", "err", err)
+				}
 			}
 		}
-		cfgMu.Unlock()
 		if changed {
 			reloadRuntime(p)
 			refreshTrayMenu()

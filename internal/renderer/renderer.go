@@ -41,13 +41,13 @@ func NewNoopRenderer(store *state.Store, logger *slog.Logger) *NoopRenderer {
 	return &NoopRenderer{store: store, logger: logger}
 }
 
-func (r *NoopRenderer) Name() string                  { return "Noop" }
-func (r *NoopRenderer) Start(context.Context) error   { return nil }
-func (r *NoopRenderer) Stop() error                   { return nil }
-func (r *NoopRenderer) SetSpeed(float64) error             { return nil }
-func (r *NoopRenderer) SetAudioFile(string) error          { return nil }
+func (r *NoopRenderer) Name() string                         { return "Noop" }
+func (r *NoopRenderer) Start(context.Context) error          { return nil }
+func (r *NoopRenderer) Stop() error                          { return nil }
+func (r *NoopRenderer) SetSpeed(float64) error               { return nil }
+func (r *NoopRenderer) SetAudioFile(string) error            { return nil }
 func (r *NoopRenderer) SetSubtitleFile(string, string) error { return nil }
-func (r *NoopRenderer) ShowText(string, int) error         { return nil }
+func (r *NoopRenderer) ShowText(string, int) error           { return nil }
 
 func (r *NoopRenderer) SetMediaURL(url string, _ string) error {
 	r.logger.Info("noop renderer load", "url", url)
