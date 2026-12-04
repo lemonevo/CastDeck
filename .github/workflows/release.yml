@@ -66,7 +66,20 @@ jobs:
           echo "Found: ${DMG}"
           shasum -a 256 "${DMG}" > dist/go/SHA256SUMS.txt || true
 
-      - name: Upload DMG to Release
+      # Portable single-file binaries (no runtime needed) for Linux/Windows hosts
+      # such as headless servers. Plugins are installed from the plugin repo at
+      # runtime, so the same core binary works everywhere.
+      - name: Cross-compile Linux/Windows binaries
+        run: |
+          set -e
+          mkdir -p dist/go/bin
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o dist/go/bin/castdeck-linux-amd64 ./cmd/castdeck
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o dist/go/bin/castdeck-linux-arm64 ./cmd/castdeck
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o dist/go/bin/castdeck-windows-amd64.exe ./cmd/castdeck
+          shasum -a 256 dist/go/bin/castdeck-linux-amd64 dist/go/bin/castdeck-linux-arm64 dist/go/bin/castdeck-windows-amd64.exe > dist/go/bin/SHA256SUMS.txt
+          ls -lh dist/go/bin
+
+      - name: Upload DMG and portable binaries to Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.ver.outputs.tag }}
@@ -74,6 +87,10 @@ jobs:
           files: |
             ${{ steps.dmg.outputs.dmg }}
             dist/go/SHA256SUMS.txt
+            dist/go/bin/castdeck-linux-amd64
+            dist/go/bin/castdeck-linux-arm64
+            dist/go/bin/castdeck-windows-amd64.exe
+            dist/go/bin/SHA256SUMS.txt
           fail_on_unmatched_files: true
           draft: false
           prerelease: false
@@ -85,3 +102,4 @@ jobs:
           path: |
             ${{ steps.dmg.outputs.dmg }}
             dist/go/SHA256SUMS.txt
+            dist/go/bin/*
