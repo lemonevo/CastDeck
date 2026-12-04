@@ -52,3 +52,23 @@ func TestSelectLocalIPMatchesSubnet(t *testing.T) {
 		t.Fatalf("expected 192.168.1.10, got %q", got)
 	}
 }
+
+func TestShouldJoinIface(t *testing.T) {
+	blocked := map[string]struct{}{"docker0": {}}
+	cases := []struct {
+		name string
+		ifc  net.Interface
+		want bool
+	}{
+		{"up multicast", net.Interface{Name: "wlp3s0", Flags: net.FlagUp | net.FlagMulticast}, true},
+		{"down", net.Interface{Name: "enp2s0", Flags: net.FlagMulticast}, false},
+		{"loopback", net.Interface{Name: "lo", Flags: net.FlagUp | net.FlagLoopback | net.FlagMulticast}, false},
+		{"no multicast", net.Interface{Name: "tun0", Flags: net.FlagUp}, false},
+		{"blocked", net.Interface{Name: "docker0", Flags: net.FlagUp | net.FlagMulticast}, false},
+	}
+	for _, c := range cases {
+		if got := shouldJoinIface(c.ifc, blocked); got != c.want {
+			t.Fatalf("%s: shouldJoinIface=%v want %v", c.name, got, c.want)
+		}
+	}
+}

@@ -165,7 +165,84 @@ func BuildNotifyMessage(entry ServiceEntry, localIP string, nts string) []byte {
 	return []byte(b.String())
 }
 
-// Start joins the SSDP multicast group, answers M-SEARCH requests, and broadcasts periodic NOTIFYs.
+// shouldJoinIface reports whether the SSDP announcer should join the multicast
+// group on iface: it must be up, non-loopback, multicast-capable, and not in the
+// user's block list.
+func shouldJoinIface(iface net.Interface, blocked map[string]struct{}) bool {
+	if iface.Flags&net.FlagUp == 0 {
+		return false
+	}
+	if iface.Flags&net.FlagLoopback != 0 {
+		return false
+	}
+	if iface.Flags&net.FlagMulticast == 0 {
+		return false
+	}
+	if _, isBlocked := blocked[iface.Name]; isBlocked {
+		return false
+	}
+	return true
+}
+
+// openMulticastListeners joins the SSDP multicast group on every eligible
+// interface and returns one socket per interface.
+//
+// A single net.ListenMulticastUDP(nil, ...) only joins the group on the interface
+// the default multicast route points at. On multi-homed hosts (wired + WiFi + VPN
+// + docker bridges) clients on the other subnet then never receive our M-SEARCH
+// replies, so phones on WiFi cannot discover a wired-primary server. Joining per
+// interface makes discovery work on every local subnet.
+func (a *Announcer) openMulticastListeners(mcastAddr *net.UDPAddr) []*net.UDPConn {
+	blockedSet := make(map[string]struct{}, len(a.blocked))
+	for _, name := range a.blocked {
+		blockedSet[name] = struct{}{}
+	}
+
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		if c, e := net.ListenMulticastUDP("udp4", nil, mcastAddr); e == nil {
+			_ = c.SetReadBuffer(64 * 1024)
+			return []*net.UDPConn{c}
+		}
+		return nil
+	}
+
+	var conns []*net.UDPConn
+	for i := range ifaces {
+		iface := ifaces[i]
+		if !shouldJoinIface(iface, blockedSet) {
+			continue
+		}
+		if !ifaceHasIPv4(iface) {
+			continue
+		}
+		ifc := iface // capture for address-of
+		c, err := net.ListenMulticastUDP("udp4", &ifc, mcastAddr)
+		if err != nil {
+			a.logger.Warn("ssdp join failed on interface", "iface", iface.Name, "err", err)
+			continue
+		}
+		_ = c.SetReadBuffer(64 * 1024)
+		conns = append(conns, c)
+	}
+	return conns
+}
+
+func ifaceHasIPv4(iface net.Interface) bool {
+	addrs, err := iface.Addrs()
+	if err != nil {
+		return false
+	}
+	for _, addr := range addrs {
+		if ipNet, ok := addr.(*net.IPNet); ok && ipNet.IP.To4() != nil {
+			return true
+		}
+	}
+	return false
+}
+
+// Start joins the SSDP multicast group on every active interface, answers
+// M-SEARCH requests, and broadcasts periodic NOTIFYs.
 func (a *Announcer) Start(ctx context.Context) error {
 	a.refreshLocalNets()
 
@@ -173,14 +250,18 @@ func (a *Announcer) Start(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	conn, err := net.ListenMulticastUDP("udp4", nil, mcastAddr)
-	if err != nil {
-		return fmt.Errorf("listen multicast udp %s:%d: %w", MulticastAddr, MulticastPort, err)
-	}
-	defer conn.Close()
-	_ = conn.SetReadBuffer(64 * 1024)
 
-	a.logger.Info("ssdp announcer listening", "addr", mcastAddr.String(), "http_port", a.httpPort)
+	conns := a.openMulticastListeners(mcastAddr)
+	if len(conns) == 0 {
+		return fmt.Errorf("ssdp: could not join multicast group %s:%d on any interface", MulticastAddr, MulticastPort)
+	}
+	defer func() {
+		for _, c := range conns {
+			_ = c.Close()
+		}
+	}()
+
+	a.logger.Info("ssdp announcer listening", "addr", mcastAddr.String(), "http_port", a.httpPort, "interfaces", len(conns))
 	a.broadcastAll(mcastAddr, "ssdp:alive")
 
 	ticker := time.NewTicker(NotifyPeriod)
@@ -198,11 +279,26 @@ func (a *Announcer) Start(ctx context.Context) error {
 		}
 	}()
 
+	var wg sync.WaitGroup
+	for _, conn := range conns {
+		wg.Add(1)
+		go func(c *net.UDPConn) {
+			defer wg.Done()
+			a.readLoop(ctx, c)
+		}(conn)
+	}
+	wg.Wait()
+	a.broadcastAll(mcastAddr, "ssdp:byebye")
+	return nil
+}
+
+// readLoop answers M-SEARCH requests arriving on a single interface's socket
+// until the context is canceled.
+func (a *Announcer) readLoop(ctx context.Context, conn *net.UDPConn) {
 	buf := make([]byte, 2048)
 	for {
 		if ctx.Err() != nil {
-			a.broadcastAll(mcastAddr, "ssdp:byebye")
-			return nil
+			return
 		}
 		_ = conn.SetReadDeadline(time.Now().Add(1 * time.Second))
 		n, remoteAddr, err := conn.ReadFromUDP(buf)
@@ -211,8 +307,7 @@ func (a *Announcer) Start(ctx context.Context) error {
 				continue
 			}
 			if ctx.Err() != nil {
-				a.broadcastAll(mcastAddr, "ssdp:byebye")
-				return nil
+				return
 			}
 			a.logger.Warn("ssdp read error", "err", err)
 			continue
