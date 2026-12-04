@@ -45,10 +45,10 @@ func TestSelectLocalIPMatchesSubnet(t *testing.T) {
 		{ip: net.ParseIP("192.168.1.10").To4(), mask: net.CIDRMask(24, 32)},
 		{ip: net.ParseIP("10.0.0.5").To4(), mask: net.CIDRMask(24, 32)},
 	}
-	if got := a.selectLocalIPFor(net.ParseIP("10.0.0.99")); got != "10.0.0.5" {
+	if got := a.selectLocalIPFromNets(net.ParseIP("10.0.0.99")); got != "10.0.0.5" {
 		t.Fatalf("expected 10.0.0.5, got %q", got)
 	}
-	if got := a.selectLocalIPFor(net.ParseIP("192.168.1.42")); got != "192.168.1.10" {
+	if got := a.selectLocalIPFromNets(net.ParseIP("192.168.1.42")); got != "192.168.1.10" {
 		t.Fatalf("expected 192.168.1.10, got %q", got)
 	}
 }
@@ -69,6 +69,27 @@ func TestShouldJoinIface(t *testing.T) {
 	for _, c := range cases {
 		if got := shouldJoinIface(c.ifc, blocked); got != c.want {
 			t.Fatalf("%s: shouldJoinIface=%v want %v", c.name, got, c.want)
+		}
+	}
+}
+
+func TestIsRealLAN(t *testing.T) {
+	cases := []struct {
+		ip   string
+		want bool
+	}{
+		{"192.168.31.122", true},
+		{"192.168.31.79", true},
+		{"10.59.118.44", false},  // ZeroTier / private overlay
+		{"172.17.0.1", false},    // docker0
+		{"172.18.0.1", false},    // docker bridge
+		{"192.168.122.1", false}, // libvirt virbr0
+		{"127.0.0.1", false},     // loopback
+		{"169.254.1.1", false},   // link-local
+	}
+	for _, c := range cases {
+		if got := isRealLAN(net.ParseIP(c.ip)); got != c.want {
+			t.Fatalf("isRealLAN(%s)=%v want %v", c.ip, got, c.want)
 		}
 	}
 }

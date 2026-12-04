@@ -9,8 +9,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"castdeck/internal/config"
 )
 
 const (
@@ -37,14 +35,20 @@ type Message struct {
 
 // Announcer handles UPnP SSDP multicast M-SEARCH replies and periodic NOTIFYs.
 type Announcer struct {
-	usn       string
-	serverID  string
-	httpPort  int
-	blocked   []string
-	logger    *slog.Logger
-	services  []ServiceEntry
+	usn      string
+	serverID string
+	httpPort int
+	blocked  []string
+	logger   *slog.Logger
+	services []ServiceEntry
+
 	mu        sync.RWMutex
 	localNets []localIPv4
+
+	// dedup avoids answering the same M-SEARCH more than once when it is
+	// delivered on several interfaces, and dampens repeated broadcasts.
+	dedupMu sync.Mutex
+	dedup   map[string]time.Time
 }
 
 type localIPv4 struct {
@@ -66,6 +70,7 @@ func NewAnnouncer(usn, serverID string, httpPort int, blocked []string, logger *
 		httpPort: httpPort,
 		blocked:  blocked,
 		logger:   logger,
+		dedup:    make(map[string]time.Time),
 	}
 	a.services = DefaultRendererServices(usn, httpPort, serverID)
 	return a
@@ -165,9 +170,31 @@ func BuildNotifyMessage(entry ServiceEntry, localIP string, nts string) []byte {
 	return []byte(b.String())
 }
 
-// shouldJoinIface reports whether the SSDP announcer should join the multicast
-// group on iface: it must be up, non-loopback, multicast-capable, and not in the
-// user's block list.
+// isRealLAN reports whether ip belongs to a real LAN subnet that a nearby phone
+// could reach. Container / libvirt / overlay / link-local ranges are excluded so
+// we never advertise (or reply with) an address the phone cannot open.
+func isRealLAN(ip net.IP) bool {
+	v4 := ip.To4()
+	if v4 == nil {
+		return false
+	}
+	if v4.IsLoopback() || v4.IsLinkLocalUnicast() || v4.IsUnspecified() {
+		return false
+	}
+	switch {
+	case v4[0] == 10: // 10.0.0.0/8
+		return false
+	case v4[0] == 172 && v4[1] >= 16 && v4[1] <= 31: // 172.16.0.0/12
+		return false
+	case v4[0] == 192 && v4[1] == 168 && v4[2] == 122: // libvirt default virbr0
+		return false
+	}
+	return true
+}
+
+// shouldJoinIface reports whether the SSDP announcer should include iface: it must
+// be up, non-loopback, multicast-capable, not in the block list, and carry at
+// least one real-LAN IPv4 address.
 func shouldJoinIface(iface net.Interface, blocked map[string]struct{}) bool {
 	if iface.Flags&net.FlagUp == 0 {
 		return false
@@ -181,68 +208,24 @@ func shouldJoinIface(iface net.Interface, blocked map[string]struct{}) bool {
 	if _, isBlocked := blocked[iface.Name]; isBlocked {
 		return false
 	}
-	return true
+	return ifaceHasRealLAN(iface)
 }
 
-// openMulticastListeners joins the SSDP multicast group on every eligible
-// interface and returns one socket per interface.
-//
-// A single net.ListenMulticastUDP(nil, ...) only joins the group on the interface
-// the default multicast route points at. On multi-homed hosts (wired + WiFi + VPN
-// + docker bridges) clients on the other subnet then never receive our M-SEARCH
-// replies, so phones on WiFi cannot discover a wired-primary server. Joining per
-// interface makes discovery work on every local subnet.
-func (a *Announcer) openMulticastListeners(mcastAddr *net.UDPAddr) []*net.UDPConn {
-	blockedSet := make(map[string]struct{}, len(a.blocked))
-	for _, name := range a.blocked {
-		blockedSet[name] = struct{}{}
-	}
-
-	ifaces, err := net.Interfaces()
-	if err != nil {
-		if c, e := net.ListenMulticastUDP("udp4", nil, mcastAddr); e == nil {
-			_ = c.SetReadBuffer(64 * 1024)
-			return []*net.UDPConn{c}
-		}
-		return nil
-	}
-
-	var conns []*net.UDPConn
-	for i := range ifaces {
-		iface := ifaces[i]
-		if !shouldJoinIface(iface, blockedSet) {
-			continue
-		}
-		if !ifaceHasIPv4(iface) {
-			continue
-		}
-		ifc := iface // capture for address-of
-		c, err := net.ListenMulticastUDP("udp4", &ifc, mcastAddr)
-		if err != nil {
-			a.logger.Warn("ssdp join failed on interface", "iface", iface.Name, "err", err)
-			continue
-		}
-		_ = c.SetReadBuffer(64 * 1024)
-		conns = append(conns, c)
-	}
-	return conns
-}
-
-func ifaceHasIPv4(iface net.Interface) bool {
+func ifaceHasRealLAN(iface net.Interface) bool {
 	addrs, err := iface.Addrs()
 	if err != nil {
 		return false
 	}
 	for _, addr := range addrs {
-		if ipNet, ok := addr.(*net.IPNet); ok && ipNet.IP.To4() != nil {
+		if ipNet, ok := addr.(*net.IPNet); ok && isRealLAN(ipNet.IP) {
 			return true
 		}
 	}
 	return false
 }
 
-// Start joins the SSDP multicast group on every active interface, answers
-// M-SEARCH requests, and broadcasts periodic NOTIFYs.
+// Start joins the SSDP multicast group, answers M-SEARCH requests, and broadcasts
+// periodic NOTIFYs.
 func (a *Announcer) Start(ctx context.Context) error {
 	a.refreshLocalNets()
 
@@ -251,17 +234,17 @@ func (a *Announcer) Start(ctx context.Context) error {
 		return err
 	}
 
-	conns := a.openMulticastListeners(mcastAddr)
-	if len(conns) == 0 {
-		return fmt.Errorf("ssdp: could not join multicast group %s:%d on any interface", MulticastAddr, MulticastPort)
+	// A single socket joined on the default interface is enough to RECEIVE
+	// M-SEARCH from the whole LAN (all our interfaces share one subnet), and it
+	// avoids answering the same search N times when joined on many interfaces.
+	conn, err := net.ListenMulticastUDP("udp4", nil, mcastAddr)
+	if err != nil {
+		return fmt.Errorf("listen multicast udp %s:%d: %w", MulticastAddr, MulticastPort, err)
 	}
-	defer func() {
-		for _, c := range conns {
-			_ = c.Close()
-		}
-	}()
+	defer conn.Close()
+	_ = conn.SetReadBuffer(64 * 1024)
 
-	a.logger.Info("ssdp announcer listening", "addr", mcastAddr.String(), "http_port", a.httpPort, "interfaces", len(conns))
+	a.logger.Info("ssdp announcer listening", "addr", mcastAddr.String(), "http_port", a.httpPort)
 	a.broadcastAll(mcastAddr, "ssdp:alive")
 
 	ticker := time.NewTicker(NotifyPeriod)
@@ -279,26 +262,11 @@ func (a *Announcer) Start(ctx context.Context) error {
 		}
 	}()
 
-	var wg sync.WaitGroup
-	for _, conn := range conns {
-		wg.Add(1)
-		go func(c *net.UDPConn) {
-			defer wg.Done()
-			a.readLoop(ctx, c)
-		}(conn)
-	}
-	wg.Wait()
-	a.broadcastAll(mcastAddr, "ssdp:byebye")
-	return nil
-}
-
-// readLoop answers M-SEARCH requests arriving on a single interface's socket
-// until the context is canceled.
-func (a *Announcer) readLoop(ctx context.Context, conn *net.UDPConn) {
 	buf := make([]byte, 2048)
 	for {
 		if ctx.Err() != nil {
-			return
+			a.broadcastAll(mcastAddr, "ssdp:byebye")
+			return nil
 		}
 		_ = conn.SetReadDeadline(time.Now().Add(1 * time.Second))
 		n, remoteAddr, err := conn.ReadFromUDP(buf)
@@ -307,13 +275,35 @@ func (a *Announcer) readLoop(ctx context.Context, conn *net.UDPConn) {
 				continue
 			}
 			if ctx.Err() != nil {
-				return
+				a.broadcastAll(mcastAddr, "ssdp:byebye")
+				return nil
 			}
 			a.logger.Warn("ssdp read error", "err", err)
 			continue
 		}
 		a.handleDatagram(conn, buf[:n], remoteAddr)
 	}
+}
+
+// isDuplicate reports whether an identical M-SEARCH from remote was already
+// handled within the last second (the OS may deliver one multicast packet once
+// per joined interface, and clients sometimes send several copies).
+func (a *Announcer) isDuplicate(data []byte, remote *net.UDPAddr) bool {
+	key := remote.String() + "|" + string(data)
+	now := time.Now()
+	a.dedupMu.Lock()
+	defer a.dedupMu.Unlock()
+	if t, ok := a.dedup[key]; ok && now.Sub(t) < time.Second {
+		return true
+	}
+	// opportunistic cleanup to bound the map
+	for k, t := range a.dedup {
+		if now.Sub(t) > 2*time.Second {
+			delete(a.dedup, k)
+		}
+	}
+	a.dedup[key] = now
+	return false
 }
 
 func (a *Announcer) handleDatagram(conn *net.UDPConn, data []byte, remote *net.UDPAddr) {
@@ -330,6 +320,9 @@ func (a *Announcer) handleDatagram(conn *net.UDPConn, data []byte, remote *net.U
 		if err != nil || mx < 0 || mx > 120 {
 			return
 		}
+	}
+	if a.isDuplicate(data, remote) {
+		return
 	}
 	localIP := a.selectLocalIPFor(remote.IP)
 	if localIP == "" {
@@ -390,18 +383,10 @@ func (a *Announcer) refreshLocalNets() {
 			if !ok || ipNet.IP == nil {
 				continue
 			}
-			v4 := ipNet.IP.To4()
-			if v4 == nil || v4.IsLoopback() {
+			if !isRealLAN(ipNet.IP) {
 				continue
 			}
-			nets = append(nets, localIPv4{ip: v4, mask: ipNet.Mask})
-		}
-	}
-	if len(nets) == 0 {
-		for _, ipStr := range config.ActiveIPv4Addresses(a.blocked) {
-			if ip := net.ParseIP(ipStr).To4(); ip != nil {
-				nets = append(nets, localIPv4{ip: ip, mask: net.CIDRMask(24, 32)})
-			}
+			nets = append(nets, localIPv4{ip: ipNet.IP.To4(), mask: ipNet.Mask})
 		}
 	}
 	a.mu.Lock()
@@ -409,15 +394,49 @@ func (a *Announcer) refreshLocalNets() {
 	a.mu.Unlock()
 }
 
+// routeProbePort is a discard port (9) used only for source-route probing.
+const routeProbePort = 9
+
+// routeSrcFor returns the local IP the kernel would use to reach remote. This is
+// the address that is actually reachable from the client, which matters on a
+// multi-homed host: a phone on WiFi must get the WiFi IP, not the wired one.
+func routeSrcFor(remote net.IP) string {
+	c, err := net.DialUDP("udp4", nil, &net.UDPAddr{IP: remote, Port: routeProbePort})
+	if err != nil {
+		return ""
+	}
+	defer c.Close()
+	if la, ok := c.LocalAddr().(*net.UDPAddr); ok {
+		return la.IP.String()
+	}
+	return ""
+}
+
 func (a *Announcer) selectLocalIPFor(remoteIP net.IP) string {
+	v4 := remoteIP.To4()
+	if v4 == nil {
+		return ""
+	}
+	// Prefer the address the kernel routes back to the client (reachable on the
+	// interface the client is actually on).
+	if src := routeSrcFor(v4); src != "" && isRealLAN(net.ParseIP(src)) {
+		return src
+	}
+	return a.selectLocalIPFromNets(v4)
+}
+
+// selectLocalIPFromNets returns a local address sharing a subnet with remoteIP,
+// falling back to the first known real-LAN address.
+func (a *Announcer) selectLocalIPFromNets(remoteIP net.IP) string {
+	v4 := remoteIP.To4()
+	if v4 == nil {
+		return ""
+	}
 	a.mu.RLock()
 	defer a.mu.RUnlock()
-	v4 := remoteIP.To4()
-	if v4 != nil {
-		for _, ln := range a.localNets {
-			if ln.ip.Mask(ln.mask).Equal(v4.Mask(ln.mask)) {
-				return ln.ip.String()
-			}
+	for _, ln := range a.localNets {
+		if ln.ip.Mask(ln.mask).Equal(v4.Mask(ln.mask)) {
+			return ln.ip.String()
 		}
 	}
 	if len(a.localNets) > 0 {
