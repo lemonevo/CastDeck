@@ -15,6 +15,7 @@ import (
 
 	"castdeck/internal/config"
 	"castdeck/internal/nva"
+	"castdeck/internal/pluginhost"
 	"castdeck/internal/pluginrpc"
 	"castdeck/internal/state"
 )
@@ -55,6 +56,7 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	pluginhost.ExitOnParentExit(ctx, stop, logger)
 
 	store := state.NewStore(cfg.PlayerDefaultVolume)
 	hostRend := pluginrpc.NewHostRendererClient(os.Stdout)

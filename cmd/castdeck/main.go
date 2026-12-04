@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	"castdeck/internal/autostart"
 	"castdeck/internal/config"
@@ -285,6 +286,18 @@ func main() {
 				go func(bin string) {
 					defer subWG.Done()
 					cmd := exec.CommandContext(subCtx, bin, "-config", cfgPath)
+					// Stop the plugin gracefully so it can kill its uxplay child;
+					// a SIGKILL here would orphan uxplay.
+					cmd.Cancel = func() error {
+						if cmd.Process == nil {
+							return nil
+						}
+						if runtime.GOOS == "windows" {
+							return cmd.Process.Kill()
+						}
+						return cmd.Process.Signal(syscall.SIGTERM)
+					}
+					cmd.WaitDelay = 5 * time.Second
 					cmd.Stdout = os.Stdout
 					cmd.Stderr = os.Stderr
 					if err := cmd.Run(); err != nil && subCtx.Err() == nil {

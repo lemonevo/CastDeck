@@ -301,6 +301,10 @@ func (c *Companion) Start(ctx context.Context) error {
 
 	go c.watchNetworkChanges(ctx)
 
+	if runtime.GOOS == "darwin" && darwinUxPlayAccessoryDylib() == "" {
+		c.logger.Warn("airplay accessory dylib missing; uxplay will show a Dock icon")
+	}
+
 	enableHLS := boolSetting(c.cfg.Extra, "AirPlay_EnableHLS", true)
 	enableNoFreeze := boolSetting(c.cfg.Extra, "AirPlay_NoFreeze", true)
 	autoRecycle := boolSetting(c.cfg.Extra, "AirPlay_AutoRestartOnClose", runtime.GOOS == "darwin")
@@ -539,13 +543,10 @@ func buildUxPlayEnv() []string {
 	if !hasLocale {
 		env = append(env, "LANG=en_US.UTF-8")
 	}
-	// uxplay is a bare binary (no .app bundle); without this its NSApplication
-	// registers as a Foreground app and shows a generic "exec" icon in the Dock.
-	// LSBackgroundOnly makes it run as a background app (no Dock icon, no focus),
-	// while it can still create the mirror window.
-	if !hasEnvKey(env, "LSBackgroundOnly") {
-		env = append(env, "LSBackgroundOnly=1")
-	}
+	// uxplay is a bare binary with no .app bundle, so AppKit registers it as a
+	// Foreground app and macOS draws a generic "exec" tile in the Dock. The
+	// injected dylib forces NSApplicationActivationPolicyAccessory: no Dock
+	// icon and no focus stealing, while the mirror window still works.
 	if dylib := darwinUxPlayAccessoryDylib(); dylib != "" && !hasEnvKey(env, "DYLD_INSERT_LIBRARIES") {
 		env = append(env, "DYLD_INSERT_LIBRARIES="+dylib)
 	}

@@ -11,6 +11,7 @@ import (
 
 	"castdeck/internal/airplay"
 	"castdeck/internal/config"
+	"castdeck/internal/pluginhost"
 )
 
 func main() {
@@ -32,6 +33,7 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	pluginhost.ExitOnParentExit(ctx, stop, logger)
 
 	ap := airplay.NewCompanion(cfg, logger)
 	if err := ap.Start(ctx); err != nil {
