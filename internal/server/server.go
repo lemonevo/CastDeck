@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"castdeck/internal/config"
+	"castdeck/internal/deps"
 	"castdeck/internal/pluginmgr"
 	"castdeck/internal/protocol"
 	"castdeck/internal/renderer"
@@ -30,7 +31,7 @@ import (
 )
 
 const (
-	Version             = "1.0.0"
+	Version             = "1.0.1"
 	maxJSONPayloadBytes = 64 * 1024
 	maxLogReadBytes     = 256 * 1024
 	remoteHeaderPin     = "X-Macast-Remote-Pin"
@@ -460,6 +461,35 @@ func (s *Server) handleLocalSettingsPost(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
+	if r.Form.Has("install-dep") {
+		var req struct {
+			ID string `json:"id"`
+		}
+		if err := json.Unmarshal([]byte(r.FormValue("install-dep")), &req); err != nil || strings.TrimSpace(req.ID) == "" {
+			writeJSON(w, http.StatusOK, map[string]any{"code": 1, "message": "Invalid dependency payload"})
+			return
+		}
+		pluginsDir := ""
+		if pm := s.getPluginManager(); pm != nil {
+			pluginsDir = pm.PluginsDir()
+		}
+		res := deps.InstallDependency(r.Context(), req.ID, s.snapshot(), pluginsDir)
+		if res.Installed {
+			s.notifySettingsChanged()
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"code":         0,
+			"installed":    res.Installed,
+			"action":       res.Action,
+			"path":         res.Path,
+			"download_url": res.DownloadURL,
+			"install_cmd":  res.InstallCmd,
+			"message":      res.Message,
+			"env":          res.Env,
+		})
+		return
+	}
+
 	http.Error(w, "Unsupported local settings action", http.StatusBadRequest)
 }
 
@@ -549,7 +579,14 @@ func (s *Server) handleAPI(w http.ResponseWriter, r *http.Request) {
 			"remote_pin":        pin,
 			"remote_urls":       remoteURLs,
 			"plugins":           s.installedComponents(),
+			"env":               deps.CheckEnvironment(cfg, pm.PluginsDir()),
 		})
+	case "env-check":
+		pluginsDir := ""
+		if pm := s.getPluginManager(); pm != nil {
+			pluginsDir = pm.PluginsDir()
+		}
+		writeJSON(w, http.StatusOK, deps.CheckEnvironment(s.snapshot(), pluginsDir))
 	case "plugin-repo":
 		writeJSON(w, http.StatusOK, s.loadRemotePluginRepo(r.Context()))
 	default:

@@ -23,6 +23,7 @@ import (
 	"castdeck/internal/config"
 	"castdeck/internal/pluginmgr"
 	"castdeck/internal/pluginrpc"
+	"castdeck/internal/procutil"
 	"castdeck/internal/protocol"
 	"castdeck/internal/renderer"
 	"castdeck/internal/server"
@@ -100,25 +101,11 @@ func buildRendererByName(name string, cfgStore *config.Store, cfgPath, cfgDir, m
 	return renderer.NewMPVRenderer(cfgStore, cfgDir, mpvBin, store, logger)
 }
 
-func openBrowserURL(target string) error {
-	switch runtime.GOOS {
-	case "darwin":
-		return exec.Command("open", target).Start()
-	case "windows":
-		return exec.Command("rundll32", "url.dll,FileProtocolHandler", target).Start()
-	default:
-		return exec.Command("xdg-open", target).Start()
-	}
-}
-
-func openDirectory(dir string) error {
-	switch runtime.GOOS {
-	case "darwin":
-		return exec.Command("open", dir).Start()
-	case "windows":
-		return exec.Command("explorer", dir).Start()
-	default:
-		return exec.Command("xdg-open", dir).Start()
+func toggleInt(p *int) {
+	if *p != 0 {
+		*p = 0
+	} else {
+		*p = 1
 	}
 }
 
@@ -185,9 +172,13 @@ func main() {
 	pm := pluginmgr.New(cfgDir, cfg.PluginRepoURL)
 	initialBackend := buildRendererByName(cfgStore.Get().MacastRenderer, cfgStore, cfgPath, cfgDir, *flagMPV, pm, store, logger, *flagDryRun)
 	rend := renderer.NewSwitchableRenderer(initialBackend)
+	activeRendID := cfgStore.Get().MacastRenderer
+	rendererMissingAtStart := false
 	if err := rend.Start(ctx); err != nil {
-		logger.Error("failed to start renderer", "renderer", rend.Name(), "err", err)
-		os.Exit(1)
+		logger.Warn("initial renderer unavailable; starting in setup mode so Web UI can guide installation", "renderer", rend.Name(), "err", err)
+		rendererMissingAtStart = true
+		activeRendID = ""
+		_ = rend.Swap(ctx, renderer.NewNoopRenderer(store, logger))
 	}
 	defer func() { _ = rend.Stop() }()
 
@@ -203,12 +194,11 @@ func main() {
 	srv.SetPluginManager(pm)
 
 	var (
-		reloadMu     sync.Mutex
-		subCancel    context.CancelFunc
-		subWG        sync.WaitGroup
-		boundPort    int
-		portReady    = make(chan int, 1)
-		activeRendID = cfgStore.Get().MacastRenderer
+		reloadMu  sync.Mutex
+		subCancel context.CancelFunc
+		subWG     sync.WaitGroup
+		boundPort int
+		portReady = make(chan int, 1)
 	)
 
 	reloadRuntime := func(port int) {
@@ -285,6 +275,7 @@ func main() {
 				go func(bin string) {
 					defer subWG.Done()
 					cmd := exec.CommandContext(subCtx, bin, "-config", cfgPath)
+					procutil.HideWindow(cmd)
 					// Stop the plugin gracefully so it can kill its uxplay child;
 					// a SIGKILL here would orphan uxplay.
 					cmd.Cancel = func() error {
@@ -344,6 +335,10 @@ func main() {
 
 	select {
 	case boundPort = <-portReady:
+		if rendererMissingAtStart && !*flagDryRun {
+			u := url.URL{Scheme: "http", Host: fmt.Sprintf("127.0.0.1:%d", boundPort), Path: "/", RawQuery: "page=1"}
+			_ = procutil.OpenURL(u.String())
+		}
 	case err := <-errCh:
 		if err != nil {
 			logger.Error("server exited with error", "err", err)
@@ -449,11 +444,7 @@ func main() {
 		kind, val, _ := strings.Cut(action, ":")
 		switch kind {
 		case "copy":
-			if runtime.GOOS == "darwin" {
-				c := exec.Command("pbcopy")
-				c.Stdin = strings.NewReader(val)
-				_ = c.Run()
-			}
+			procutil.CopyToClipboard(val)
 			return
 		case "action":
 			switch val {
@@ -462,13 +453,13 @@ func main() {
 					logger.Warn("tray stop playback failed", "err", err)
 				}
 			case "open_config":
-				_ = openDirectory(cfgDir)
+				_ = procutil.OpenDir(cfgDir)
 			case "settings":
 				u := url.URL{Scheme: "http", Host: fmt.Sprintf("127.0.0.1:%d", p), Path: "/", RawQuery: "page=2"}
-				_ = openBrowserURL(u.String())
+				_ = procutil.OpenURL(u.String())
 			case "help":
 				u := url.URL{Scheme: "http", Host: fmt.Sprintf("127.0.0.1:%d", p), Path: "/", RawQuery: "page=4"}
-				_ = openBrowserURL(u.String())
+				_ = procutil.OpenURL(u.String())
 			case "check_update":
 				go checkForUpdates()
 			case "about":
@@ -507,41 +498,17 @@ func main() {
 		case "toggle":
 			switch val {
 			case "hw":
-				if cfg.PlayerHW != 0 {
-					cfg.PlayerHW = 0
-				} else {
-					cfg.PlayerHW = 1
-				}
+				toggleInt(&cfg.PlayerHW)
 			case "ontop":
-				if cfg.PlayerOntop != 0 {
-					cfg.PlayerOntop = 0
-				} else {
-					cfg.PlayerOntop = 1
-				}
+				toggleInt(&cfg.PlayerOntop)
 			case "vsr":
-				if cfg.RTXVideoVSR != 0 {
-					cfg.RTXVideoVSR = 0
-				} else {
-					cfg.RTXVideoVSR = 1
-				}
+				toggleInt(&cfg.RTXVideoVSR)
 			case "hdr":
-				if cfg.RTXVideoHDR != 0 {
-					cfg.RTXVideoHDR = 0
-				} else {
-					cfg.RTXVideoHDR = 1
-				}
+				toggleInt(&cfg.RTXVideoHDR)
 			case "autostart":
-				if cfg.StartAtLogin != 0 {
-					cfg.StartAtLogin = 0
-				} else {
-					cfg.StartAtLogin = 1
-				}
+				toggleInt(&cfg.StartAtLogin)
 			case "update":
-				if cfg.CheckUpdate != 0 {
-					cfg.CheckUpdate = 0
-				} else {
-					cfg.CheckUpdate = 1
-				}
+				toggleInt(&cfg.CheckUpdate)
 			default:
 				changed = false
 			}

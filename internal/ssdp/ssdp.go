@@ -53,8 +53,9 @@ type Announcer struct {
 }
 
 type localIPv4 struct {
-	ip   net.IP
-	mask net.IPMask
+	iface net.Interface
+	ip    net.IP
+	mask  net.IPMask
 }
 
 // NewAnnouncer creates an SSDP announcer advertising standard DLNA MediaRenderer services.
@@ -171,8 +172,15 @@ func BuildNotifyMessage(entry ServiceEntry, localIP string, nts string) []byte {
 	return []byte(b.String())
 }
 
-// Start joins the SSDP multicast group, answers M-SEARCH requests, and broadcasts
-// periodic NOTIFYs.
+type mcastListener struct {
+	conn    *net.UDPConn
+	boundIP string
+	iface   string
+}
+
+// Start joins the SSDP multicast group on each real LAN interface (avoiding
+// VPN/Clash TUN default routes on Windows/macOS), answers M-SEARCH requests,
+// and broadcasts periodic NOTIFYs.
 func (a *Announcer) Start(ctx context.Context) error {
 	a.refreshLocalNets()
 
@@ -181,14 +189,21 @@ func (a *Announcer) Start(ctx context.Context) error {
 		return err
 	}
 
-	conn, err := net.ListenMulticastUDP("udp4", nil, mcastAddr)
-	if err != nil {
-		return fmt.Errorf("listen multicast udp %s:%d: %w", MulticastAddr, MulticastPort, err)
+	listeners := a.openMulticastListeners(mcastAddr)
+	if len(listeners) == 0 {
+		return fmt.Errorf("listen multicast udp %s:%d: no usable interface", MulticastAddr, MulticastPort)
 	}
-	defer conn.Close()
-	_ = conn.SetReadBuffer(64 * 1024)
+	defer func() {
+		for _, l := range listeners {
+			_ = l.conn.Close()
+		}
+	}()
 
-	a.logger.Info("ssdp announcer listening", "addr", mcastAddr.String(), "http_port", a.httpPort)
+	names := make([]string, 0, len(listeners))
+	for _, l := range listeners {
+		names = append(names, l.iface)
+	}
+	a.logger.Info("ssdp announcer listening", "addr", mcastAddr.String(), "http_port", a.httpPort, "interfaces", names)
 	a.broadcastAll(mcastAddr, "ssdp:alive")
 
 	ticker := time.NewTicker(NotifyPeriod)
@@ -206,27 +221,80 @@ func (a *Announcer) Start(ctx context.Context) error {
 		}
 	}()
 
-	buf := make([]byte, 2048)
-	for {
-		if ctx.Err() != nil {
-			a.broadcastAll(mcastAddr, "ssdp:byebye")
-			return nil
-		}
-		_ = conn.SetReadDeadline(time.Now().Add(1 * time.Second))
-		n, remoteAddr, err := conn.ReadFromUDP(buf)
-		if err != nil {
-			if netErr, ok := err.(net.Error); ok && netErr.Timeout() {
-				continue
+	var wg sync.WaitGroup
+	for _, l := range listeners {
+		wg.Add(1)
+		go func(l mcastListener) {
+			defer wg.Done()
+			buf := make([]byte, 2048)
+			for {
+				if ctx.Err() != nil {
+					return
+				}
+				_ = l.conn.SetReadDeadline(time.Now().Add(1 * time.Second))
+				n, remoteAddr, err := l.conn.ReadFromUDP(buf)
+				if err != nil {
+					if netErr, ok := err.(net.Error); ok && netErr.Timeout() {
+						continue
+					}
+					if ctx.Err() != nil {
+						return
+					}
+					a.logger.Warn("ssdp read error", "iface", l.iface, "err", err)
+					continue
+				}
+				a.handleDatagram(l.conn, buf[:n], remoteAddr, l.boundIP)
 			}
-			if ctx.Err() != nil {
-				a.broadcastAll(mcastAddr, "ssdp:byebye")
-				return nil
-			}
-			a.logger.Warn("ssdp read error", "err", err)
+		}(l)
+	}
+
+	<-ctx.Done()
+	a.broadcastAll(mcastAddr, "ssdp:byebye")
+	for _, l := range listeners {
+		_ = l.conn.Close()
+	}
+	wg.Wait()
+	return nil
+}
+
+func (a *Announcer) openMulticastListeners(mcastAddr *net.UDPAddr) []mcastListener {
+	a.mu.RLock()
+	nets := append([]localIPv4(nil), a.localNets...)
+	a.mu.RUnlock()
+
+	seenIface := make(map[string]struct{}, len(nets))
+	var listeners []mcastListener
+	for _, ln := range nets {
+		if ln.iface.Flags&net.FlagMulticast == 0 {
 			continue
 		}
-		a.handleDatagram(conn, buf[:n], remoteAddr)
+		if _, dup := seenIface[ln.iface.Name]; dup {
+			continue
+		}
+		ifc := ln.iface
+		conn, err := net.ListenMulticastUDP("udp4", &ifc, mcastAddr)
+		if err != nil {
+			a.logger.Warn("ssdp join multicast failed", "iface", ifc.Name, "err", err)
+			continue
+		}
+		_ = conn.SetReadBuffer(64 * 1024)
+		seenIface[ifc.Name] = struct{}{}
+		listeners = append(listeners, mcastListener{
+			conn:    conn,
+			boundIP: ln.ip.String(),
+			iface:   ifc.Name,
+		})
 	}
+	if len(listeners) == 0 {
+		if conn, err := net.ListenMulticastUDP("udp4", nil, mcastAddr); err == nil {
+			_ = conn.SetReadBuffer(64 * 1024)
+			listeners = append(listeners, mcastListener{
+				conn:  conn,
+				iface: "default",
+			})
+		}
+	}
+	return listeners
 }
 
 // isDuplicate reports whether an identical M-SEARCH from remote was already
@@ -251,7 +319,7 @@ func (a *Announcer) isDuplicate(data []byte, remote *net.UDPAddr) bool {
 	return false
 }
 
-func (a *Announcer) handleDatagram(conn *net.UDPConn, data []byte, remote *net.UDPAddr) {
+func (a *Announcer) handleDatagram(conn *net.UDPConn, data []byte, remote *net.UDPAddr, boundIP string) {
 	msg, ok := ParseMessage(data)
 	if !ok || msg.Method != "M-SEARCH" || msg.Target != "*" {
 		return
@@ -269,7 +337,10 @@ func (a *Announcer) handleDatagram(conn *net.UDPConn, data []byte, remote *net.U
 	if a.isDuplicate(data, remote) {
 		return
 	}
-	localIP := a.selectLocalIPFor(remote.IP)
+	localIP := boundIP
+	if localIP == "" {
+		localIP = a.selectLocalIPFor(remote.IP)
+	}
 	if localIP == "" {
 		return
 	}
@@ -331,7 +402,7 @@ func (a *Announcer) refreshLocalNets() {
 			if !config.IsLANIPv4(ipNet.IP) {
 				continue
 			}
-			nets = append(nets, localIPv4{ip: ipNet.IP.To4(), mask: ipNet.Mask})
+			nets = append(nets, localIPv4{iface: iface, ip: ipNet.IP.To4(), mask: ipNet.Mask})
 		}
 	}
 	a.mu.Lock()

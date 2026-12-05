@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"castdeck/internal/config"
+	"castdeck/internal/procutil"
 )
 
 const (
@@ -77,8 +78,18 @@ func (c *Companion) Stop() error {
 	return nil
 }
 
-// FindUxPlayBinary locates the uxplay binary across config, env, PATH, and standard paths.
+// FindUxPlayBinary locates the uxplay binary across config, env, executable dir, PATH, and standard paths.
 func FindUxPlayBinary(configured string, goos string) (string, error) {
+	pluginDir := ""
+	if exe, err := os.Executable(); err == nil && exe != "" {
+		pluginDir = filepath.Dir(exe)
+	}
+	return FindUxPlayBinaryInDir(configured, pluginDir, goos)
+}
+
+// FindUxPlayBinaryInDir locates uxplay, also checking a plugin directory (e.g. <cfgDir>/plugins/airplay)
+// for bundled UxPlay.app or uxplay(.exe) binaries.
+func FindUxPlayBinaryInDir(configured, pluginDir, goos string) (string, error) {
 	if goos == "" {
 		goos = runtime.GOOS
 	}
@@ -86,6 +97,28 @@ func FindUxPlayBinary(configured string, goos string) (string, error) {
 		if candidate != "" {
 			if st, err := os.Stat(candidate); err == nil && !st.IsDir() {
 				return candidate, nil
+			}
+		}
+	}
+	if strings.TrimSpace(pluginDir) != "" {
+		var localCandidates []string
+		switch goos {
+		case "windows":
+			localCandidates = []string{
+				filepath.Join(pluginDir, "uxplay.exe"),
+				filepath.Join(pluginDir, "uxplay", "uxplay.exe"),
+			}
+		case "darwin":
+			localCandidates = []string{
+				filepath.Join(pluginDir, "UxPlay.app", "Contents", "MacOS", "uxplay"),
+				filepath.Join(pluginDir, "uxplay"),
+			}
+		default:
+			localCandidates = []string{filepath.Join(pluginDir, "uxplay")}
+		}
+		for _, p := range localCandidates {
+			if st, err := os.Stat(p); err == nil && !st.IsDir() {
+				return p, nil
 			}
 		}
 	}
@@ -329,6 +362,7 @@ func (c *Companion) Start(ctx context.Context) error {
 		c.logger.Info("starting uxplay", "bin", launchBin, "port", port, "args", args)
 
 		cmd := exec.CommandContext(ctx, launchBin, args...)
+		procutil.NoConsoleWindow(cmd)
 		cmd.Env = buildUxPlayEnv()
 		stdout, err := cmd.StdoutPipe()
 		if err != nil {

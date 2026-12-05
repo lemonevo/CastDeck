@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"castdeck/internal/config"
+	"castdeck/internal/procutil"
 	"castdeck/internal/state"
 )
 
@@ -86,11 +87,16 @@ func (r *MPVRenderer) Name() string { return "MPV" }
 func FindMPVBinary(configured string) (string, error) {
 	if strings.TrimSpace(configured) != "" {
 		if path, err := exec.LookPath(strings.TrimSpace(configured)); err == nil {
+			return preferWindowsExe(path), nil
+		}
+	}
+	if runtime.GOOS == "windows" {
+		if path, err := exec.LookPath("mpv.exe"); err == nil {
 			return path, nil
 		}
 	}
 	if path, err := exec.LookPath("mpv"); err == nil {
-		return path, nil
+		return preferWindowsExe(path), nil
 	}
 	var candidates []string
 	switch runtime.GOOS {
@@ -101,6 +107,20 @@ func FindMPVBinary(configured string) (string, error) {
 			"/opt/local/bin/mpv",
 			"/Applications/mpv.app/Contents/MacOS/mpv",
 		}
+	case "windows":
+		candidates = []string{
+			`C:\Program Files\MPV Player\mpv.exe`,
+			`C:\Program Files\mpv\mpv.exe`,
+		}
+		if lad := os.Getenv("LOCALAPPDATA"); lad != "" {
+			candidates = append(candidates,
+				filepath.Join(lad, "Programs", "mpv", "mpv.exe"),
+				filepath.Join(lad, "Microsoft", "WinGet", "Links", "mpv.exe"),
+			)
+		}
+		if cfgDir, err := config.DefaultConfigDir(); err == nil {
+			candidates = append(candidates, filepath.Join(cfgDir, "bin", "mpv", "mpv.exe"))
+		}
 	case "linux":
 		candidates = []string{"/usr/bin/mpv", "/usr/local/bin/mpv", "/snap/bin/mpv"}
 	}
@@ -110,6 +130,21 @@ func FindMPVBinary(configured string) (string, error) {
 		}
 	}
 	return "", errors.New("mpv binary not found in PATH or standard locations")
+}
+
+// preferWindowsExe swaps mpv.com for sibling mpv.exe on Windows so killing the
+// tracked process does not orphan a child mpv.exe or flash a console window.
+func preferWindowsExe(path string) string {
+	if runtime.GOOS != "windows" {
+		return path
+	}
+	if strings.EqualFold(filepath.Ext(path), ".com") {
+		exe := path[:len(path)-4] + ".exe"
+		if st, err := os.Stat(exe); err == nil && !st.IsDir() {
+			return exe
+		}
+	}
+	return path
 }
 
 // BuildMPVArgs constructs mpv CLI arguments matching CastDeck settings.
@@ -243,6 +278,7 @@ func (r *MPVRenderer) superviseMPV(ctx context.Context) {
 		cleanupMPVIPCPath(r.ipcPath)
 		args := BuildMPVArgs(r.settings(), r.ipcPath, r.configDir, r.rtxScriptPath, runtime.GOOS, DetectRTXCapability())
 		cmd := exec.CommandContext(ctx, r.mpvPath, args...)
+		procutil.NoConsoleWindow(cmd)
 		r.logger.Info("starting mpv", "path", r.mpvPath, "ipc", r.ipcPath)
 
 		if err := cmd.Start(); err != nil {

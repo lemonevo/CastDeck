@@ -5,12 +5,10 @@ import (
 	"errors"
 	"log/slog"
 	"net/url"
-	"os/exec"
-	"runtime"
 	"strings"
-	"sync"
 
 	"castdeck/internal/config"
+	"castdeck/internal/procutil"
 	"castdeck/internal/state"
 )
 
@@ -19,8 +17,6 @@ type WebRenderer struct {
 	cfgStore *config.Store
 	store    *state.Store
 	logger   *slog.Logger
-
-	mu sync.Mutex
 }
 
 // NewWebRenderer creates a browser-backed Renderer.
@@ -42,9 +38,9 @@ func (r *WebRenderer) SetMediaURL(mediaURL string, _ string) error {
 		return errors.New("WebRenderer only supports http/https URLs")
 	}
 	if r.autoCopyEnabled() {
-		copyToClipboard(trimmed)
+		procutil.CopyToClipboard(trimmed)
 	}
-	if err := openURLInBrowser(trimmed); err != nil {
+	if err := procutil.OpenURL(trimmed); err != nil {
 		return err
 	}
 	r.store.Update(func(s *state.Snapshot) {
@@ -103,28 +99,3 @@ func (r *WebRenderer) SetAudioFile(string) error            { return nil }
 func (r *WebRenderer) SetSubtitleFile(string, string) error { return nil }
 func (r *WebRenderer) SetSubtitleVisible(bool) error        { return nil }
 func (r *WebRenderer) ShowText(string, int) error           { return nil }
-
-func openURLInBrowser(target string) error {
-	switch runtime.GOOS {
-	case "darwin":
-		return exec.Command("open", target).Start()
-	case "windows":
-		return exec.Command("rundll32", "url.dll,FileProtocolHandler", target).Start()
-	default:
-		return exec.Command("xdg-open", target).Start()
-	}
-}
-
-func copyToClipboard(text string) {
-	var cmd *exec.Cmd
-	switch runtime.GOOS {
-	case "darwin":
-		cmd = exec.Command("pbcopy")
-	case "windows":
-		cmd = exec.Command("clip")
-	default:
-		return
-	}
-	cmd.Stdin = strings.NewReader(text)
-	_ = cmd.Run()
-}

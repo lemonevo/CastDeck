@@ -42,6 +42,7 @@ const I18N = {
         fieldFriendlyName: "设备显示名称",
         fieldPort: "服务端口（0 为自动，修改需重启）",
         fieldVolume: "默认音量（0–100）",
+        fieldPotplayerPath: "PotPlayer 路径（留空自动查找，支持填目录或 .exe）",
         fieldPlayerHW: "硬件解码",
         fieldPlayerOntop: "播放器窗口置顶",
         fieldStartAtLogin: "开机自启",
@@ -113,6 +114,24 @@ const I18N = {
         savedReloading: "已保存并热重载生效",
         saveInterrupted: "保存失败：{error}",
         actionFailed: "操作失败",
+        missingDep: "缺少依赖",
+        missingMpvBadge: "未安装 MPV",
+        mpvMissingTitle: "未检测到 MPV 播放器",
+        mpvMissingDesc: "MPV 是 CastDeck 播放视频的基础组件，未安装时将无法投屏播放。",
+        downloadInstallMpv: "一键下载安装 MPV",
+        installingDep: "正在安装……",
+        depInstalled: "安装成功，正在重新加载……",
+        depDownloadOpened: "已打开默认下载链接，安装完成后请点击「重新检测」。",
+        recheckEnv: "重新检测",
+        later: "稍后再说",
+        airplayMissingTitle: "AirPlay 缺少当前系统所需依赖",
+        airplayMissingDesc: "当前系统要启用 AirPlay 投屏，还需要补齐以下组件：",
+        fixDeps: "查看 / 安装依赖",
+        downloadNow: "前往下载",
+        autoInstall: "一键安装",
+        copyCmd: "复制命令",
+        readyBadge: "已就绪",
+        missingBadge: "缺失",
     },
     en: {
         subtitle: "Native Go Media Receiver · DLNA / AirPlay / Bilibili Danmaku",
@@ -153,6 +172,7 @@ const I18N = {
         fieldFriendlyName: "Device Display Name",
         fieldPort: "Service Port (0 = auto, restart required)",
         fieldVolume: "Default Volume (0–100)",
+        fieldPotplayerPath: "PotPlayer Path (auto-detected if empty; folder or .exe)",
         fieldPlayerHW: "Hardware Decoding",
         fieldPlayerOntop: "Always on Top",
         fieldStartAtLogin: "Start at Login",
@@ -224,6 +244,24 @@ const I18N = {
         savedReloading: "Saved and applied",
         saveInterrupted: "Save failed: {error}",
         actionFailed: "Action failed",
+        missingDep: "Missing Deps",
+        missingMpvBadge: "MPV Missing",
+        mpvMissingTitle: "MPV Player Not Found",
+        mpvMissingDesc: "MPV is the core video player required by CastDeck. Casting playback will not work until it is installed.",
+        downloadInstallMpv: "Download & Install MPV",
+        installingDep: "Installing...",
+        depInstalled: "Installed! Reloading...",
+        depDownloadOpened: "Download link opened. Click Re-check after installation completes.",
+        recheckEnv: "Re-check",
+        later: "Later",
+        airplayMissingTitle: "AirPlay Missing Platform Dependencies",
+        airplayMissingDesc: "The following platform-specific components are required for AirPlay on this OS:",
+        fixDeps: "Fix Dependencies",
+        downloadNow: "Download",
+        autoInstall: "Install",
+        copyCmd: "Copy Command",
+        readyBadge: "Ready",
+        missingBadge: "Missing",
     },
 };
 
@@ -245,6 +283,8 @@ const state = {
     storePlugins: [],
     storeError: "",
     interfaces: [],
+    env: null,
+    mpvPrompted: false,
 };
 
 const resolveUiLang = (pref, locale) => {
@@ -306,6 +346,7 @@ const applyTranslations = () => {
         );
     }
     if (state.components.length > 0) {
+        renderEnvAlerts();
         renderComponents();
     }
 };
@@ -513,6 +554,10 @@ const buildComponentCard = (component, installed) => {
     const idName = component.id || component.renderer || component.protocol || titleText;
     const type = component.type === "protocol" ? "protocol" : "renderer";
     const isProto = type === "protocol";
+    const isAirPlay = idName.toLowerCase() === "airplay" || titleText.toLowerCase().includes("airplay");
+    const isMPV = idName.toLowerCase() === "mpv";
+    const mpvMissing = isMPV && state.env && state.env.mpv && !state.env.mpv.installed;
+    const airplayMissing = installed && isAirPlay && state.env && state.env.airplay && !state.env.airplay.ready;
     const protoEnabled = installed && isProto && isProtocolEnabled(titleText, idName);
     const active = installed && (isProto ? protoEnabled : isComponentActive(type, titleText, idName));
 
@@ -525,7 +570,17 @@ const buildComponentCard = (component, installed) => {
     title.textContent = titleText;
     const badges = document.createElement("div");
     badges.className = "card-badges";
-    if (protoEnabled) {
+    if (mpvMissing) {
+        const wPill = document.createElement("span");
+        wPill.className = "warn-pill";
+        wPill.textContent = t("missingMpvBadge");
+        badges.append(wPill);
+    } else if (airplayMissing) {
+        const wPill = document.createElement("span");
+        wPill.className = "warn-pill";
+        wPill.textContent = t("missingDep");
+        badges.append(wPill);
+    } else if (protoEnabled) {
         const pPill = document.createElement("span");
         pPill.className = "active-pill";
         pPill.textContent = t("protocolOn");
@@ -540,6 +595,20 @@ const buildComponentCard = (component, installed) => {
     const description = document.createElement("p");
     const descText = (state.uiLang === "en" && component.desc_en) ? component.desc_en : (component.desc || t("localComponent"));
     description.textContent = descText;
+
+    let depNote = null;
+    if (mpvMissing) {
+        depNote = document.createElement("div");
+        depNote.className = "dep-note";
+        depNote.textContent = getDepHint(state.env.mpv);
+    } else if (airplayMissing) {
+        const missingNames = [state.env.airplay.mdns, state.env.airplay.uxplay]
+            .filter((d) => d && !d.installed)
+            .map((d) => d.name);
+        depNote = document.createElement("div");
+        depNote.className = "dep-note";
+        depNote.textContent = `${t("missingDep")}: ${missingNames.join(" / ")}`;
+    }
 
     const footer = document.createElement("div");
     footer.className = "component-actions";
@@ -566,6 +635,14 @@ const buildComponentCard = (component, installed) => {
         }
         actionsBox.append(installBtn);
     } else if (isProto) {
+        if (airplayMissing) {
+            const fixBtn = document.createElement("button");
+            fixBtn.type = "button";
+            fixBtn.className = "secondary";
+            fixBtn.textContent = t("fixDeps");
+            fixBtn.addEventListener("click", () => openDepModal("airplay"));
+            actionsBox.append(fixBtn);
+        }
         const toggleBtn = document.createElement("button");
         toggleBtn.type = "button";
         toggleBtn.className = protoEnabled ? "ghost" : "secondary";
@@ -573,7 +650,7 @@ const buildComponentCard = (component, installed) => {
         if (protoEnabled && state.enabledProtocols.length <= 1) {
             toggleBtn.disabled = true;
         } else {
-            toggleBtn.addEventListener("click", () => toggleProtocol(titleText, !protoEnabled, toggleBtn));
+            toggleBtn.addEventListener("click", () => toggleProtocol(titleText, !protoEnabled, toggleBtn, isAirPlay));
         }
         actionsBox.append(toggleBtn);
         if (!component.builtin) {
@@ -585,7 +662,13 @@ const buildComponentCard = (component, installed) => {
             actionsBox.append(rmBtn);
         }
     } else {
-        if (active) {
+        if (mpvMissing) {
+            const dlBtn = document.createElement("button");
+            dlBtn.type = "button";
+            dlBtn.textContent = t("downloadInstallMpv");
+            dlBtn.addEventListener("click", () => openDepModal("mpv"));
+            actionsBox.append(dlBtn);
+        } else if (active) {
             const activePill = document.createElement("span");
             activePill.className = "active-pill";
             activePill.textContent = t("activeNow");
@@ -608,7 +691,11 @@ const buildComponentCard = (component, installed) => {
         }
     }
     footer.append(meta, actionsBox);
-    card.append(head, description, footer);
+    if (depNote) {
+        card.append(head, description, depNote, footer);
+    } else {
+        card.append(head, description, footer);
+    }
     return card;
 };
 
@@ -647,7 +734,253 @@ const renderComponents = () => {
     renderStore();
 };
 
-const toggleProtocol = async (title, enabled, button) => {
+const getDepHint = (dep) => {
+    if (!dep) {
+        return "";
+    }
+    return (state.uiLang === "en" && dep.hint_en) ? dep.hint_en : (dep.hint_zh || dep.hint_en || "");
+};
+
+const closeDepModal = () => {
+    const modal = document.querySelector("#dep-modal");
+    if (modal) {
+        modal.hidden = true;
+    }
+};
+
+const triggerDepInstall = async (dep, button, statusEl) => {
+    if (!dep) {
+        return;
+    }
+    if (dep.install_action === "open_url" && dep.download_url) {
+        window.open(dep.download_url, "_blank", "noopener,noreferrer");
+        setMessage(statusEl, t("depDownloadOpened"), false);
+        return;
+    }
+    if (button) {
+        button.disabled = true;
+        button.textContent = t("installingDep");
+    }
+    setMessage(statusEl, t("installingDep"), false);
+    try {
+        const body = new URLSearchParams({
+            "install-dep": JSON.stringify({ id: dep.id }),
+        });
+        const response = await fetch("/", {
+            method: "POST",
+            credentials: "same-origin",
+            headers: {
+                "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
+                "X-Macast-CSRF": state.csrfToken,
+            },
+            body,
+        });
+        if (!response.ok) {
+            throw new Error(`HTTP ${response.status}`);
+        }
+        const result = await response.json();
+        if (result.env) {
+            state.env = result.env;
+        }
+        if (result.installed) {
+            setMessage(statusEl, t("depInstalled"), false);
+            await loadComponents();
+            window.setTimeout(closeDepModal, 800);
+            return;
+        }
+        if (result.action === "open_url" && result.download_url) {
+            window.open(result.download_url, "_blank", "noopener,noreferrer");
+            setMessage(statusEl, result.message || t("depDownloadOpened"), false);
+        } else {
+            setMessage(statusEl, result.message || t("actionFailed"), true);
+        }
+    } catch (error) {
+        setMessage(statusEl, `${t("actionFailed")}: ${error.message}`, true);
+    } finally {
+        if (button) {
+            button.disabled = false;
+            button.textContent = dep.can_auto_install ? t("autoInstall") : t("downloadNow");
+        }
+    }
+};
+
+const renderDepItem = (dep, statusEl) => {
+    const box = document.createElement("div");
+    box.className = "dep-item";
+
+    const head = document.createElement("div");
+    head.className = "dep-item-head";
+    const name = document.createElement("strong");
+    name.textContent = dep.name;
+    const pill = document.createElement("span");
+    pill.className = dep.installed ? "active-pill" : "warn-pill";
+    pill.textContent = dep.installed ? t("readyBadge") : t("missingBadge");
+    head.append(name, pill);
+    box.append(head);
+
+    const hint = document.createElement("div");
+    hint.className = "field-hint";
+    hint.textContent = dep.installed ? (dep.path || t("readyBadge")) : getDepHint(dep);
+    box.append(hint);
+
+    if (!dep.installed) {
+        if (dep.install_cmd) {
+            const cmdRow = document.createElement("div");
+            cmdRow.className = "dep-item-cmd";
+            const code = document.createElement("code");
+            code.textContent = dep.install_cmd;
+            const cpBtn = document.createElement("button");
+            cpBtn.type = "button";
+            cpBtn.className = "ghost";
+            cpBtn.textContent = t("copyCmd");
+            cpBtn.addEventListener("click", async () => {
+                try {
+                    await navigator.clipboard.writeText(dep.install_cmd);
+                    cpBtn.textContent = t("copied");
+                    window.setTimeout(() => { cpBtn.textContent = t("copyCmd"); }, 1500);
+                } catch (e) {
+                    cpBtn.textContent = t("copyFailed");
+                }
+            });
+            cmdRow.append(code, cpBtn);
+            box.append(cmdRow);
+        }
+        const btnRow = document.createElement("div");
+        btnRow.className = "env-alert-actions";
+        if (dep.can_auto_install) {
+            const autoBtn = document.createElement("button");
+            autoBtn.type = "button";
+            autoBtn.textContent = dep.id === "mpv" ? t("downloadInstallMpv") : t("autoInstall");
+            autoBtn.addEventListener("click", () => triggerDepInstall(dep, autoBtn, statusEl));
+            btnRow.append(autoBtn);
+        }
+        if (dep.download_url) {
+            const dlBtn = document.createElement("button");
+            dlBtn.type = "button";
+            dlBtn.className = dep.can_auto_install ? "secondary" : "";
+            dlBtn.textContent = dep.id === "mpv" && !dep.can_auto_install ? t("downloadInstallMpv") : t("downloadNow");
+            dlBtn.addEventListener("click", () => {
+                window.open(dep.download_url, "_blank", "noopener,noreferrer");
+                setMessage(statusEl, t("depDownloadOpened"), false);
+            });
+            btnRow.append(dlBtn);
+        }
+        if (btnRow.childElementCount > 0) {
+            box.append(btnRow);
+        }
+    }
+    return box;
+};
+
+const openDepModal = (mode) => {
+    const modal = document.querySelector("#dep-modal");
+    const titleEl = document.querySelector("#dep-modal-title");
+    const descEl = document.querySelector("#dep-modal-desc");
+    const listEl = document.querySelector("#dep-modal-list");
+    const statusEl = document.querySelector("#dep-modal-status");
+    const actionsEl = document.querySelector("#dep-modal-actions");
+    if (!modal || !state.env) {
+        return;
+    }
+    listEl.replaceChildren();
+    actionsEl.replaceChildren();
+    setMessage(statusEl, "", false);
+
+    if (mode === "mpv" && state.env.mpv) {
+        titleEl.textContent = t("mpvMissingTitle");
+        descEl.textContent = t("mpvMissingDesc");
+        listEl.append(renderDepItem(state.env.mpv, statusEl));
+    } else if (mode === "airplay" && state.env.airplay) {
+        titleEl.textContent = t("airplayMissingTitle");
+        descEl.textContent = t("airplayMissingDesc");
+        if (state.env.airplay.mdns) {
+            listEl.append(renderDepItem(state.env.airplay.mdns, statusEl));
+        }
+        if (state.env.airplay.uxplay) {
+            listEl.append(renderDepItem(state.env.airplay.uxplay, statusEl));
+        }
+    }
+
+    const recheckBtn = document.createElement("button");
+    recheckBtn.type = "button";
+    recheckBtn.className = "secondary";
+    recheckBtn.textContent = t("recheckEnv");
+    recheckBtn.addEventListener("click", async () => {
+        await loadComponents();
+        if (mode === "mpv" && state.env?.mpv?.installed) {
+            closeDepModal();
+        } else if (mode === "airplay" && state.env?.airplay?.ready) {
+            closeDepModal();
+        } else {
+            openDepModal(mode);
+        }
+    });
+    const laterBtn = document.createElement("button");
+    laterBtn.type = "button";
+    laterBtn.className = "ghost";
+    laterBtn.textContent = t("later");
+    laterBtn.addEventListener("click", closeDepModal);
+    actionsEl.append(laterBtn, recheckBtn);
+    modal.hidden = false;
+};
+
+const renderEnvAlerts = () => {
+    const container = document.querySelector("#env-alerts");
+    if (!container) {
+        return;
+    }
+    container.replaceChildren();
+    if (!state.env) {
+        return;
+    }
+    if (state.env.mpv && !state.env.mpv.installed) {
+        const alert = document.createElement("div");
+        alert.className = "env-alert";
+        const body = document.createElement("div");
+        body.className = "env-alert-body";
+        const strong = document.createElement("strong");
+        strong.textContent = t("mpvMissingTitle");
+        const p = document.createElement("p");
+        p.textContent = getDepHint(state.env.mpv) || t("mpvMissingDesc");
+        body.append(strong, p);
+        const actions = document.createElement("div");
+        actions.className = "env-alert-actions";
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.textContent = t("downloadInstallMpv");
+        btn.addEventListener("click", () => openDepModal("mpv"));
+        actions.append(btn);
+        alert.append(body, actions);
+        container.append(alert);
+    }
+    const airplayInstalled = state.components.some((c) => (c.id || "").toLowerCase() === "airplay");
+    if (airplayInstalled && state.env.airplay && !state.env.airplay.ready) {
+        const missingNames = [state.env.airplay.mdns, state.env.airplay.uxplay]
+            .filter((d) => d && !d.installed)
+            .map((d) => d.name);
+        const alert = document.createElement("div");
+        alert.className = "env-alert is-warn";
+        const body = document.createElement("div");
+        body.className = "env-alert-body";
+        const strong = document.createElement("strong");
+        strong.textContent = t("airplayMissingTitle");
+        const p = document.createElement("p");
+        p.textContent = `${t("missingDep")}: ${missingNames.join(" / ")}`;
+        body.append(strong, p);
+        const actions = document.createElement("div");
+        actions.className = "env-alert-actions";
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "secondary";
+        btn.textContent = t("fixDeps");
+        btn.addEventListener("click", () => openDepModal("airplay"));
+        actions.append(btn);
+        alert.append(body, actions);
+        container.append(alert);
+    }
+};
+
+const toggleProtocol = async (title, enabled, button, isAirPlay = false) => {
     if (button) {
         button.disabled = true;
     }
@@ -671,6 +1004,9 @@ const toggleProtocol = async (title, enabled, button) => {
                 state.activeProtocol = result.active_protocol || state.activeProtocol;
                 state.extraProtocols = Array.isArray(result.extra_protocols) ? result.extra_protocols : [];
                 renderComponents();
+                if (enabled && isAirPlay && state.env && state.env.airplay && !state.env.airplay.ready) {
+                    openDepModal("airplay");
+                }
                 return;
             }
         }
@@ -721,9 +1057,15 @@ const loadComponents = async () => {
         state.remotePin = data.remote_pin || "";
         state.remoteUrls = Array.isArray(data.remote_urls) ? data.remote_urls : [];
         state.components = Array.isArray(data.plugins) ? data.plugins : [];
+        state.env = data.env || null;
         applyTranslations();
         setConnectionStatus(`v${data.version} · ${data.platform}`, false);
+        renderEnvAlerts();
         renderComponents();
+        if (!state.mpvPrompted && state.env && state.env.mpv && !state.env.mpv.installed) {
+            state.mpvPrompted = true;
+            openDepModal("mpv");
+        }
     } catch (error) {
         setConnectionStatus(`${t("connectFailed")} · ${error.message}`, true);
         renderEmpty(target, t("readFailed", { error: error.message }));
@@ -870,6 +1212,11 @@ const populateSettingsForm = (settings) => {
     setVal("#cfg-airplay-res", settings.AirPlay_Resolution || "");
     setVal("#cfg-airplay-sink", settings.AirPlay_VideoSink || "");
     setVal("#cfg-airplay-path", settings.AirPlay_UxPlayPath || "");
+    setVal("#cfg-potplayer-path", settings.Potplayer_Path || "");
+    const potWrap = document.querySelector("#field-potplayer-path-wrap");
+    if (potWrap && state.platform) {
+        potWrap.hidden = state.platform !== "windows" && !settings.Potplayer_Path;
+    }
     setCheck("#cfg-remote-enabled", settings.RemoteControl);
     setVal("#cfg-remote-pin", settings.RemoteControlPin || state.remotePin || "");
     renderRemoteUrls(Boolean(settings.RemoteControl));
@@ -933,6 +1280,7 @@ const syncFormToJson = () => {
     setOrDeleteString("AirPlay_Resolution", "#cfg-airplay-res");
     setOrDeleteString("AirPlay_VideoSink", "#cfg-airplay-sink");
     setOrDeleteString("AirPlay_UxPlayPath", "#cfg-airplay-path");
+    setOrDeleteString("Potplayer_Path", "#cfg-potplayer-path");
 
     const remoteToggle = document.querySelector("#cfg-remote-enabled");
     if (remoteToggle) {
@@ -1081,6 +1429,19 @@ const copyLog = async (button) => {
 window.addEventListener("DOMContentLoaded", async () => {
     applyTranslations();
 
+    const depCloseBtn = document.querySelector("#dep-modal-close");
+    if (depCloseBtn) {
+        depCloseBtn.addEventListener("click", closeDepModal);
+    }
+    const depModal = document.querySelector("#dep-modal");
+    if (depModal) {
+        depModal.addEventListener("click", (e) => {
+            if (e.target === depModal) {
+                closeDepModal();
+            }
+        });
+    }
+
     document.querySelectorAll("[data-lang]").forEach((button) => {
         button.addEventListener("click", () => switchLanguage(button.dataset.lang));
     });
@@ -1120,6 +1481,7 @@ window.addEventListener("DOMContentLoaded", async () => {
         "#cfg-airplay-res",
         "#cfg-airplay-sink",
         "#cfg-airplay-path",
+        "#cfg-potplayer-path",
         "#cfg-remote-pin",
     ].forEach((selector) => {
         const input = document.querySelector(selector);

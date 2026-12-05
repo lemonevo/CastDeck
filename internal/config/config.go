@@ -324,6 +324,7 @@ func IsVirtualInterface(ifaceName string) bool {
 	virtualPrefixes := []string{
 		"docker", "br-", "veth", "virbr", "cni", "flannel", "podman",
 		"zt", "utun", "tun", "tap", "tailscale", "wg",
+		"meta", "mihomo", "clash", "wintun",
 		"vmnet", "vboxnet", "awdl", "llw", "anpi", "bridge",
 	}
 	for _, prefix := range virtualPrefixes {

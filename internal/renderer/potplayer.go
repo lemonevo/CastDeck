@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 
@@ -13,10 +14,12 @@ import (
 	"castdeck/internal/state"
 )
 
-const (
-	potPlayerDefault64 = `C:\Program Files\DAUM\PotPlayer\PotPlayerMini64.exe`
-	potPlayerDefault32 = `C:\Program Files (x86)\DAUM\PotPlayer\PotPlayerMini.exe`
-)
+var potPlayerExeNames = []string{
+	"PotPlayerMini64.exe",
+	"PotPlayer64.exe",
+	"PotPlayerMini.exe",
+	"PotPlayer.exe",
+}
 
 // PotPlayerRenderer launches Windows PotPlayer for basic play/stop DLNA casting.
 type PotPlayerRenderer struct {
@@ -41,25 +44,80 @@ func NewPotPlayerRenderer(cfgStore *config.Store, store *state.Store, logger *sl
 
 func (r *PotPlayerRenderer) Name() string { return "PotPlayer" }
 
-// FindPotPlayerBinary locates PotPlayer from config or standard Windows install directories.
-func FindPotPlayerBinary(configured string) (string, error) {
-	candidates := []string{
-		strings.TrimSpace(configured),
-		potPlayerDefault64,
-		potPlayerDefault32,
+func resolvePotPlayerCandidate(p string) (string, bool) {
+	p = strings.TrimSpace(strings.Trim(p, `"`))
+	if p == "" {
+		return "", false
 	}
+	st, err := os.Stat(p)
+	if err != nil {
+		return "", false
+	}
+	if !st.IsDir() {
+		return p, true
+	}
+	for _, exe := range potPlayerExeNames {
+		full := filepath.Join(p, exe)
+		if fst, err := os.Stat(full); err == nil && !fst.IsDir() {
+			return full, true
+		}
+	}
+	return "", false
+}
+
+// FindPotPlayerBinary locates PotPlayer from config, Windows Registry, standard install directories, or PATH.
+func FindPotPlayerBinary(configured string) (string, error) {
+	if bin, ok := resolvePotPlayerCandidate(configured); ok {
+		return bin, nil
+	}
+
+	var candidates []string
+	candidates = append(candidates, detectPotPlayerFromRegistry()...)
+
+	// Standard install directories across common Windows locations & drives.
+	dirs := []string{
+		`C:\Program Files\DAUM\PotPlayer`,
+		`C:\Program Files (x86)\DAUM\PotPlayer`,
+		`D:\Program Files\DAUM\PotPlayer`,
+		`D:\Program Files (x86)\DAUM\PotPlayer`,
+		`D:\PotPlayer`,
+		`C:\PotPlayer`,
+	}
+	for _, envKey := range []string{"ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"} {
+		if base := strings.TrimSpace(os.Getenv(envKey)); base != "" {
+			dirs = append(dirs,
+				filepath.Join(base, "DAUM", "PotPlayer"),
+				filepath.Join(base, "PotPlayer"),
+				filepath.Join(base, "Programs", "PotPlayer"),
+			)
+		}
+	}
+	for _, d := range dirs {
+		for _, exe := range potPlayerExeNames {
+			candidates = append(candidates, filepath.Join(d, exe))
+		}
+	}
+
+	seen := make(map[string]struct{}, len(candidates))
 	for _, c := range candidates {
-		if c == "" {
+		norm := strings.ToLower(strings.TrimSpace(c))
+		if norm == "" {
 			continue
 		}
-		if st, err := os.Stat(c); err == nil && !st.IsDir() {
-			return c, nil
+		if _, dup := seen[norm]; dup {
+			continue
+		}
+		seen[norm] = struct{}{}
+		if bin, ok := resolvePotPlayerCandidate(c); ok {
+			return bin, nil
 		}
 	}
-	if p, err := exec.LookPath("PotPlayerMini64.exe"); err == nil {
-		return p, nil
+	for _, exe := range potPlayerExeNames {
+		if p, err := exec.LookPath(exe); err == nil {
+			return p, nil
+		}
 	}
-	return "", errors.New("PotPlayer not found; set Potplayer_Path in castdeck_setting.json")
+	return "", errors.New("PotPlayer not found; set Potplayer_Path in settings or castdeck_setting.json")
 }
 
 func (r *PotPlayerRenderer) Start(ctx context.Context) error {

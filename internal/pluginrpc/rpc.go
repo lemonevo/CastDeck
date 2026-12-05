@@ -18,6 +18,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"castdeck/internal/procutil"
 	"castdeck/internal/renderer"
 	"castdeck/internal/state"
 )
@@ -213,6 +214,7 @@ func (r *RemoteRenderer) Start(ctx context.Context) error {
 		args = append(args, "-mpv", r.mpvBin)
 	}
 	cmd := exec.CommandContext(ctx, r.binPath, args...)
+	procutil.HideWindow(cmd)
 	cmd.Stderr = os.Stderr
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -525,6 +527,7 @@ func (p *NVAProxy) StartPlugin(ctx context.Context, binPath, cfgPath, cfgDir str
 		args = append(args, "-config-dir", cfgDir)
 	}
 	cmd := exec.CommandContext(ctx, binPath, args...)
+	procutil.HideWindow(cmd)
 	cmd.Stderr = os.Stderr
 	stdin, err := cmd.StdinPipe()
 	if err != nil {

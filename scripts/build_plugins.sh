@@ -61,9 +61,13 @@ for spec in "${PLUGIN_SPECS[@]}"; do
     rm -rf "${stage_dir}"
     mkdir -p "${stage_dir}"
 
+    build_ldflags="${LDFLAGS}"
+    if [[ "${goos}" == "windows" ]]; then
+      build_ldflags="${LDFLAGS} -H=windowsgui"
+    fi
     echo "  -> plugin ${pid} (${goos}/${goarch})"
     CGO_ENABLED=0 GOOS="${goos}" GOARCH="${goarch}" \
-      go build -trimpath -ldflags="${LDFLAGS}" \
+      go build -trimpath -ldflags="${build_ldflags}" \
       -o "${stage_dir}/${bin_name}" "./cmd/plugins/castdeck-plugin-${pid}"
 
     # Bundle macOS UxPlay helper app & accessory dylib inside the AirPlay plugin archive

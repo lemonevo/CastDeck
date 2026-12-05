@@ -43,6 +43,7 @@
     <main>
         <!-- 1. 概览与组件 -->
         <section class="panel" data-panel="1">
+            <div id="env-alerts" class="env-alerts" aria-live="polite"></div>
             <div class="feature-grid">
                 <article class="feature-card">
                     <div class="feature-tag" data-i18n="f1Tag">原生多协议</div>
@@ -106,6 +107,10 @@
                         <div class="field">
                             <label for="cfg-volume" data-i18n="fieldVolume">默认音量（0–100）</label>
                             <input type="number" id="cfg-volume" min="0" max="100" step="1">
+                        </div>
+                        <div class="field field-wide" id="field-potplayer-path-wrap">
+                            <label for="cfg-potplayer-path" data-i18n="fieldPotplayerPath">PotPlayer 路径（留空自动查找，支持填目录或 .exe）</label>
+                            <input type="text" id="cfg-potplayer-path" autocomplete="off" placeholder="D:\Program Files\DAUM\PotPlayer\PotPlayerMini64.exe">
                         </div>
                     </div>
                     <div class="toggle-grid">
@@ -271,6 +276,19 @@
         <span>CastDeck</span>
         <span>GPL-3.0-or-later · Based on xfangfang/Macast</span>
     </footer>
+</div>
+
+<div id="dep-modal" class="dep-modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="dep-modal-title">
+    <div class="dep-modal">
+        <div class="dep-modal-head">
+            <h3 id="dep-modal-title"></h3>
+            <button type="button" class="ghost" id="dep-modal-close" aria-label="Close">✕</button>
+        </div>
+        <p id="dep-modal-desc" class="dep-modal-desc"></p>
+        <div id="dep-modal-list" class="dep-modal-list"></div>
+        <div id="dep-modal-status" class="dep-modal-status" role="status"></div>
+        <div class="dep-modal-actions" id="dep-modal-actions"></div>
+    </div>
 </div>
 </body>
 </html>

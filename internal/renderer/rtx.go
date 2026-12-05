@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"castdeck/internal/config"
+	"castdeck/internal/procutil"
 )
 
 var rtxPattern = regexp.MustCompile(`(^|[\s-])RTX([\s-]|$)`)
@@ -38,7 +39,9 @@ func DetectRTXCapability() RTXCapability {
 			return
 		}
 		var gpus []string
-		if out, err := exec.Command("nvidia-smi", "--query-gpu=name", "--format=csv,noheader").Output(); err == nil {
+		cmd := exec.Command("nvidia-smi", "--query-gpu=name", "--format=csv,noheader")
+		procutil.HideWindow(cmd)
+		if out, err := cmd.Output(); err == nil {
 			for _, line := range strings.Split(string(out), "\n") {
 				if name := strings.TrimSpace(line); name != "" {
 					gpus = append(gpus, name)
