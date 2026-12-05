@@ -36,9 +36,13 @@ for entry in "${TARGETS[@]}"; do
   if [[ "${HOST_OS}" == "Darwin" && "${goos}" == "darwin" && "${goarch}" == "${HOST_GOARCH}" ]]; then
     cgo=1
   fi
+  build_ldflags="${LDFLAGS}"
+  if [[ "${goos}" == "windows" ]]; then
+    build_ldflags="${LDFLAGS} -H=windowsgui"
+  fi
   echo "  -> ${goos}/${goarch} (${outname}, CGO=${cgo})"
   CGO_ENABLED="${cgo}" GOOS="${goos}" GOARCH="${goarch}" \
-    go build -trimpath -ldflags="${LDFLAGS}" -o "${OUT_DIR}/${outname}" ./cmd/castdeck
+    go build -trimpath -ldflags="${build_ldflags}" -o "${OUT_DIR}/${outname}" ./cmd/castdeck
 done
 
 APP_DIR="${OUT_DIR}/CastDeck.app"
